@@ -1,38 +1,48 @@
 import unittest
 
-from app.report import render_html_report, render_report
+from app.report import render_html_report, render_intelligence_report
 
 
 class EmailReportTests(unittest.TestCase):
-    def test_pre_market_text_discloses_data_limit(self):
-        report = render_report([], report_mode="PRE_MARKET")
-        self.assertIn("盘前简报", report)
-        self.assertIn("不包含实时盘前报价", report)
-        self.assertIn("最近18小时", report)
+    def test_pre_market_email_contains_key_sections_and_discloses_missing_calendar(self):
+        report = render_intelligence_report(
+            "PRE_MARKET", {}, {}, [], [], [], [], 1000.0
+        )
+        self.assertIn("PRE-MARKET INTELLIGENCE", report)
+        self.assertIn("GLOBAL TOP NEWS", report)
+        self.assertIn("ECONOMIC CALENDAR", report)
+        self.assertIn("No dedicated verified economic-calendar provider is connected", report)
+        self.assertIn("HSAI", report)
+        self.assertIn("RR.L", report)
 
-    def test_post_market_text_has_post_close_label(self):
-        report = render_report([], report_mode="POST_MARKET")
-        self.assertIn("盘后简报", report)
-        self.assertIn("最近一个已完成交易日", report)
+    def test_post_market_email_contains_scenarios_and_exactly_one_education_topic(self):
+        report = render_intelligence_report(
+            "POST_MARKET", {}, {}, [], [], [], [], 1000.0
+        )
+        self.assertIn("POST-MARKET INTELLIGENCE", report)
+        self.assertIn("NEXT SESSION OUTLOOK", report)
+        self.assertIn("BULLISH:", report)
+        self.assertIn("BASE CASE:", report)
+        self.assertIn("BEARISH:", report)
+        self.assertIn("DAILY FINANCIAL EDUCATION", report)
 
-    def test_html_email_has_sections_badges_and_clickable_links(self):
+    def test_html_email_has_branding_and_clickable_source_link(self):
         plain = (
-            "美国市场每日投资简报｜盘前简报\n"
-            "生成时间：2026-12-22 14:00（瑞士时间）\n"
+            "PERSONAL INVESTMENT INTELLIGENCE\n"
+            "PRE-MARKET INTELLIGENCE | 22 Dec 2026\n"
+            "Generated 2026-12-22 14:00 Europe/Zurich\n"
+            "GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.\n"
             "\n"
-            "【先看结论】\n"
-            "今天没有任何标的同时满足模型设定的偏多或偏空条件。\n"
-            "\n"
-            "【过去24小时新闻】\n"
-            "NVDA｜高风险关键词｜偏负面｜Company headline\n"
-            "原文：https://example.com/news"
+            "GLOBAL TOP NEWS\n"
+            "[HIGH] China | Macro & central banks\n"
+            "HEADLINE: Example headline\n"
+            "READ SOURCE: https://example.com/news"
         )
         html = render_html_report(plain, report_mode="PRE_MARKET")
-        self.assertIn("<!doctype html>", html)
-        self.assertIn("盘前 · 开盘前45分钟", html)
+        self.assertIn("PERSONAL INVESTMENT INTELLIGENCE", html)
+        self.assertIn("PRE-MARKET INTELLIGENCE", html)
         self.assertIn('href="https://example.com/news"', html)
-        self.assertIn("高风险关键词", html)
-        self.assertIn("Advisory only", html)
+        self.assertIn("GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.", html)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     macd_line, macd_signal, macd_hist = macd(close)
     ema20 = float(ema(close, 20).iloc[-1])
     ema50 = float(ema(close, 50).iloc[-1])
+    ema200 = float(ema(close, 200).iloc[-1]) if len(close) >= 200 else None
     last = float(close.iloc[-1])
     previous_close = float(close.iloc[-2])
     last_open = float(frame["open"].iloc[-1])
@@ -94,6 +95,7 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
         "last_high": last_high,
         "ema20": ema20,
         "ema50": ema50,
+        "ema200": ema200,
         "trend_reading": trend_reading,
         "rsi": rsi_now,
         "rsi_reading": rsi_reading,

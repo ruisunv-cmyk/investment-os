@@ -1,4 +1,4 @@
-name: US Market Briefing (Pre-Market & Post-Market)
+name: Personal Investment Intelligence — Two Daily Reports
 
 on:
   push:
@@ -7,10 +7,13 @@ on:
       - ".github/workflows/daily-research.yml"
   workflow_dispatch:
   schedule:
-    # 45 minutes before the US regular session opens.
-    - cron: "45 8 * * 1-5"
+    # 90 minutes before the regular NYSE open (09:30 ET).
+    - cron: "0 8 * * 1-5"
       timezone: "America/New_York"
-    # 30 minutes after the US regular session closes.
+    # 45 minutes after a 13:00 ET early close.
+    - cron: "45 13 * * 1-5"
+      timezone: "America/New_York"
+    # 30 minutes after a regular 16:00 ET close.
     - cron: "30 16 * * 1-5"
       timezone: "America/New_York"
 
@@ -18,13 +21,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: trading-agent-daily
+  group: investment-intelligence-email
   cancel-in-progress: false
 
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,21 +53,18 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Secrets are not fully configured; tests passed and live research was skipped."
+            echo "Secrets are not fully configured; no report email will be sent."
           fi
-      - name: Generate briefing and send email
-        # Repository code changes run tests only. Emails are sent only for the two
-        # scheduled sessions or an intentional manual dispatch.
-        if: steps.credentials.outputs.ready == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      - name: Generate and send one consolidated report
+        if: steps.credentials.outputs.ready == 'true' && github.event_name == 'schedule'
         working-directory: trading-agent
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          WATCHLIST: SPY,QQQ,AAPL,MSFT,NVDA
-          RISK_BUDGET_USD: "10"
-          MAX_POSITION_VALUE_USD: "250"
-          REPORT_MODE: ${{ github.event.schedule == '45 8 * * 1-5' && 'PRE_MARKET' || 'POST_MARKET' }}
+          REPORT_MODE: ${{ github.event.schedule == '0 8 * * 1-5' && 'PRE_MARKET' || 'POST_MARKET' }}
+          TRADING_CAPITAL_CHF: "1000"
         run: python -m app.main

@@ -5,75 +5,381 @@ from zoneinfo import ZoneInfo
 import html as html_lib
 import re
 
-
-SYMBOL_NAMES = {
-    "SPY": "标普500 ETF",
-    "QQQ": "纳斯达克100 ETF",
-    "AAPL": "苹果",
-    "MSFT": "微软",
-    "NVDA": "英伟达",
-}
-
-SIGNAL_NAMES = {
-    "BULLISH_SETUP": "偏多观察信号",
-    "BEARISH_SETUP": "偏空观察信号",
-    "NO_CLEAR_SETUP": "方向暂不明确",
-    "INSUFFICIENT_DATA": "数据不足",
-    "DATA_QUALITY_WARNING": "数据质量警告",
-}
-
-NEWS_RISK_NAMES = {"HIGH": "高风险关键词", "WATCH": "值得留意", "NORMAL": "未命中明显风险词"}
-NEWS_SENTIMENT_NAMES = {"POSITIVE": "偏正面", "NEGATIVE": "偏负面", "NEUTRAL": "中性"}
+from .portfolio import (
+    HOLDINGS,
+    HOLDING_BY_SYMBOL,
+    MARKET_PROXIES,
+    NON_US_HOLDINGS,
+    TRADING_ACCOUNT_TYPE,
+    TRADING_CAPITAL_CHF,
+    TRADING_STYLE,
+)
 
 
-def _trend_text(reading: str) -> str:
+NEW_YORK = ZoneInfo("America/New_York")
+ZURICH = ZoneInfo("Europe/Zurich")
+
+EDUCATION_TOPICS = [
+    ("What is the VIX?", "The VIX estimates expected S&P 500 volatility over roughly the next 30 days using option prices. It is often called the market's fear gauge, but it does not predict whether stocks will rise or fall."),
+    ("What are Treasury yields?", "A Treasury yield is the return investors demand to hold US government debt. Higher yields can make bonds more attractive relative to stocks and can raise financing costs for companies."),
+    ("What is free cash flow?", "Free cash flow is the cash a company generates after paying operating costs and capital expenditure. It helps investors assess whether a business can fund growth without continually raising money."),
+    ("What is market breadth?", "Market breadth measures how many stocks participate in a market move. An index can rise because a few large companies rally even while most stocks fall."),
+    ("What is the P/E ratio?", "The price-to-earnings ratio compares a share price with the company's earnings per share. It is a valuation measure, not a standalone signal that a stock is cheap or expensive."),
+    ("What is dilution?", "Dilution happens when a company issues new shares and each existing share represents a smaller percentage of the company. It matters especially for businesses that repeatedly raise capital."),
+    ("What is short interest?", "Short interest is the number of shares investors have sold short but not yet bought back. It can indicate bearish positioning, but published data is delayed and a high value does not guarantee a short squeeze."),
+    ("What is a yield curve?", "The yield curve compares interest rates on government bonds with different maturities. Its shape can reflect expectations for inflation, growth and central-bank policy."),
+]
+
+
+def _pct(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value:+.2f}%"
+
+
+def _bar_metrics(frame) -> dict[str, object] | None:
+    if frame is None or frame.empty or len(frame) < 2:
+        return None
+    last = frame.iloc[-1]
+    prior = frame.iloc[-2]
+    close = float(last["close"])
+    prev_close = float(prior["close"])
+    change = ((close / prev_close) - 1) * 100 if prev_close else None
+    volume = float(last.get("volume", 0) or 0)
+    avg_volume = float(frame["volume"].tail(20).mean()) if "volume" in frame else 0.0
+    volume_ratio = volume / avg_volume if avg_volume > 0 else None
+    high20 = float(frame["high"].tail(20).max())
+    low20 = float(frame["low"].tail(20).min())
     return {
-        "ABOVE_BOTH": "股价在20日线和50日线之上，趋势结构偏强。",
-        "BELOW_BOTH": "股价在20日线和50日线之下，趋势结构偏弱。",
-        "ABOVE_20_BELOW_50": "股价高于20日线、但仍低于50日线：短期相对强一些，中期趋势尚未转强。",
-        "BELOW_20_ABOVE_50": "股价低于20日线、但仍高于50日线：短期有所转弱，中期结构还未完全转弱。",
-        "AROUND_AVERAGES": "股价贴近趋势线，暂时没有清晰方向。",
-    }.get(reading, "趋势数据不足，暂时无法判断。")
+        "close": close,
+        "previous_close": prev_close,
+        "change_pct": change,
+        "volume": volume,
+        "volume_ratio": volume_ratio,
+        "high20": high20,
+        "low20": low20,
+        "timestamp": str(last.get("timestamp", "date unavailable")),
+    }
 
 
-def _rsi_text(value: float, reading: str) -> str:
-    label = {
-        "VERY_WEAK": "很弱，可能接近超卖区",
-        "WEAK": "偏弱",
-        "NEUTRAL": "中性",
-        "STRONG": "偏强",
-        "VERY_STRONG": "很强，可能接近超买区",
-    }.get(reading, "无法分类")
-    return f"RSI {value:.1f}（{label}）。一般低于30才称为超卖，高于70才称为超买；这都不是自动买卖信号。"
+def _quote_is_fresh(quote: dict[str, object] | None, max_age_minutes: int = 20) -> bool:
+    if not quote or not quote.get("timestamp"):
+        return False
+    try:
+        stamp = datetime.fromisoformat(str(quote["timestamp"]).replace("Z", "+00:00"))
+        age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds() / 60
+        return -2 <= age <= max_age_minutes
+    except (ValueError, TypeError):
+        return False
 
 
-def _macd_text(reading: str) -> str:
-    if reading == "POSITIVE":
-        return "MACD柱为正：短期动能相对改善，但不能单独证明股价会继续上涨。"
-    return "MACD柱为负：短期向上动能偏弱。"
+def _market_assessment(market: dict[str, dict[str, object] | None], analyses: dict[str, dict[str, object]]) -> tuple[str, str]:
+    core = [market.get(symbol) for symbol in ("SPY", "QQQ", "DIA", "IWM")]
+    moves = [float(item["change_pct"]) for item in core if item and item.get("change_pct") is not None]
+    if len(moves) < 3:
+        return "NEUTRAL", "Not enough verified index-proxy data to classify the broad market."
+    positive = sum(value > 0 for value in moves)
+    negative = sum(value < 0 for value in moves)
+    spy_trend = analyses.get("SPY", {}).get("trend_reading")
+    if positive >= 3 and spy_trend in {"ABOVE_BOTH", "ABOVE_20_BELOW_50"}:
+        return "BULLISH", "Most major US index ETF proxies advanced and the S&P 500 proxy is above its 50-day trend reference."
+    if negative >= 3 and spy_trend in {"BELOW_BOTH", "BELOW_20_ABOVE_50"}:
+        return "BEARISH", "Most major US index ETF proxies declined and the S&P 500 proxy is below its 50-day trend reference."
+    return "NEUTRAL", "Index-proxy performance and the trend reading are mixed; avoid forcing a directional conclusion."
 
 
-def _plain_summary(item: dict[str, object]) -> str:
-    signal = item.get("signal")
-    trend = item.get("trend_reading")
-    macd_reading = item.get("macd_reading")
-    if signal == "BULLISH_SETUP":
-        return "多项条件同时偏强。仍需等待下方的价格触发条件；这不是立即买入指令。"
-    if signal == "BEARISH_SETUP":
-        return "多项条件同时偏弱。它表示风险偏弱，不代表应该做空或立即卖出。"
-    if signal == "DATA_QUALITY_WARNING":
-        return "价格数据出现异常跳变，暂时不要依赖这只股票的指标或回测结果。"
-    if signal == "INSUFFICIENT_DATA":
-        return "历史数据不够，暂时无法可靠计算指标。"
-    if trend == "ABOVE_20_BELOW_50":
-        return "短期和中期趋势不一致，所以模型没有确认偏多或偏空信号。"
-    if trend == "BELOW_BOTH" and macd_reading == "POSITIVE":
-        return "整体趋势偏弱，但短期动能读数正在改善；两类指标互相矛盾，因此先观察。"
-    if trend == "BELOW_BOTH":
-        return "股价处于两条趋势线之下，表现偏弱，但仍未满足模型全部偏空条件。"
-    if trend == "AROUND_AVERAGES":
-        return "股价贴近趋势线，方向不明显，暂时没有足够优势。"
-    return "指标没有形成一致方向，暂时没有明确入场条件。"
+def _news_lines(news: list[dict[str, object]], max_items: int = 10) -> list[str]:
+    if not news:
+        return ["No meaningful, source-linked developments were returned by the connected news feeds."]
+    lines: list[str] = []
+    for item in news[:max_items]:
+        importance = str(item.get("importance", "MEDIUM"))
+        headline = str(item.get("headline", "Headline unavailable"))
+        region = str(item.get("region", "Company / global"))
+        category = str(item.get("category", "News"))
+        source = str(item.get("source", "Source unavailable"))
+        timestamp = str(item.get("created_at", "Timestamp unavailable"))
+        lines.extend([
+            f"[{importance}] {region} | {category}",
+            f"HEADLINE: {headline}",
+            f"WHAT HAPPENED: {str(item.get('what_happened') or headline)}",
+            f"WHY IT HAPPENED: {str(item.get('why_happened') or 'The source excerpt does not establish the cause. Read the linked source for context.')}",
+            f"WHY IT MATTERS: {str(item.get('why_it_matters') or 'Potential implications require source-level verification.')}",
+            f"MARKET IMPACT: {str(item.get('market_impact') or 'Direction and magnitude are not established.')}",
+            f"PORTFOLIO IMPACT: {str(item.get('portfolio_impact') or 'Check the relevant holding and industry exposure.')}",
+            f"SOURCE: {source} | Published: {timestamp}",
+        ])
+        if item.get("url"):
+            lines.append(f"READ SOURCE: {item['url']}")
+        lines.append("")
+    return lines
+
+
+def _holding_lines(
+    bars: dict[str, object],
+    quotes: dict[str, dict[str, object]],
+    analyses: dict[str, dict[str, object]],
+    report_mode: str,
+) -> list[str]:
+    lines: list[str] = []
+    for holding in HOLDINGS:
+        symbol = holding["symbol"]
+        name = holding["company"]
+        metrics = _bar_metrics(bars.get(symbol))
+        lines.append(f"{symbol} | {name} | {holding['market']} | {holding['sector']}")
+        if not holding["data_available_via_alpaca"] or metrics is None:
+            lines.append("PRICE / VOLUME: Not available from the currently connected US IEX data feed.")
+            lines.append("ASSESSMENT: NO ACTION / INSUFFICIENT DATA. London market data is not yet connected for RR.L.")
+            lines.append("")
+            continue
+
+        quote = quotes.get(symbol)
+        if report_mode == "PRE_MARKET" and _quote_is_fresh(quote):
+            lines.append(
+                f"LATEST IEX QUOTE: USD {float(quote['mid']):.2f} | quote timestamp {quote['timestamp']} UTC "
+                "(extended-hours availability is not guaranteed)."
+            )
+        elif report_mode == "PRE_MARKET":
+            lines.append("PRE-MARKET QUOTE: No fresh IEX quote was available at report time; previous close is shown below.")
+        lines.append(
+            f"PREVIOUS / LATEST COMPLETED CLOSE: USD {float(metrics['close']):.2f} | "
+            f"daily change {_pct(metrics['change_pct'])} | source timestamp {metrics['timestamp']}."
+        )
+        benchmark_metrics = _bar_metrics(bars.get("SPY"))
+        if benchmark_metrics and metrics.get("change_pct") is not None and benchmark_metrics.get("change_pct") is not None:
+            relative = float(metrics["change_pct"]) - float(benchmark_metrics["change_pct"])
+            lines.append(f"RELATIVE PERFORMANCE: {relative:+.2f} percentage points versus the S&P 500 ETF proxy for the session.")
+        lines.append(
+            f"VOLUME: {metrics['volume']:,.0f} shares; "
+            + (
+                f"{float(metrics['volume_ratio']):.2f}x the 20-session average."
+                if metrics["volume_ratio"] is not None else "20-session comparison unavailable."
+            )
+        )
+        lines.append(
+            f"TECHNICAL RANGE: 20-session high USD {float(metrics['high20']):.2f}; "
+            f"20-session low USD {float(metrics['low20']):.2f}."
+        )
+        analysis = analyses.get(symbol)
+        if analysis and analysis.get("signal") not in {"INSUFFICIENT_DATA", "DATA_QUALITY_WARNING"}:
+            ema200_text = (
+                f" | EMA200 {float(analysis['ema200']):.2f}"
+                if analysis.get("ema200") is not None else " | EMA200 unavailable (requires 200 daily bars)"
+            )
+            lines.append(
+                f"TECHNICAL STATUS: {analysis.get('signal')} | RSI {float(analysis['rsi']):.1f} | "
+                f"EMA20 {float(analysis['ema20']):.2f} | EMA50 {float(analysis['ema50']):.2f}"
+                + ema200_text + "."
+            )
+        else:
+            lines.append("TECHNICAL STATUS: Insufficient reliable data.")
+        lines.append("FUNDAMENTALS / ANALYST CHANGES / INSTITUTIONAL OWNERSHIP / INSIDER ACTIVITY: No dedicated verified data provider is connected yet.")
+        lines.append("POSITION P&L: Not calculated because share quantity and cost basis have not been supplied.")
+        lines.append("PORTFOLIO LABEL: WATCH / NO ACTION until verified fundamental and position data are available.")
+        lines.append("")
+    return lines
+
+
+def _market_dashboard_lines(
+    bars: dict[str, object],
+    quotes: dict[str, dict[str, object]],
+    report_mode: str,
+) -> list[str]:
+    lines: list[str] = []
+    for symbol, label in MARKET_PROXIES.items():
+        metrics = _bar_metrics(bars.get(symbol))
+        if metrics is None:
+            lines.append(f"{label}: DATA UNAVAILABLE.")
+            continue
+        value = f"USD {float(metrics['close']):.2f} | daily change {_pct(metrics['change_pct'])}"
+        quote = quotes.get(symbol)
+        if report_mode == "PRE_MARKET" and _quote_is_fresh(quote):
+            value += f" | latest IEX quote USD {float(quote['mid']):.2f} at {quote['timestamp']} UTC"
+        lines.append(f"{symbol} — {label}: {value} | data timestamp {metrics['timestamp']}.")
+    lines.extend([
+        "FUTURES (S&P 500 / Nasdaq-100 / Dow / Russell 2000), VIX, DXY, spot Treasury yields and Bitcoin: no verified feed connected; not inferred from ETF proxies.",
+        "Important: SPY/QQQ/DIA/IWM/GLD/USO/TLT/UUP are ETF proxies, not the index, futures contract, spot commodity, bond yield or dollar index itself.",
+    ])
+    return lines
+
+
+def _opportunity_lines(
+    analyses: dict[str, dict[str, object]],
+    plans: list[dict[str, object]],
+    report_mode: str,
+) -> list[str]:
+    eligible = [
+        (symbol, item) for symbol, item in analyses.items()
+        if item.get("signal") == "BULLISH_SETUP"
+    ]
+    eligible.sort(key=lambda pair: float(pair[1].get("setup_score") or 0), reverse=True)
+    lines = [
+        "Scanner coverage is a curated liquid watchlist, not every US-listed stock.",
+        "A technical setup is a candidate for research, not a trade instruction.",
+    ]
+    if not eligible:
+        lines.append("NO HIGH-CONVICTION SETUP: no symbol in the curated universe passed all current bullish technical rules.")
+        return lines
+    plan_by_symbol = {str(item["symbol"]): item for item in plans}
+    for symbol, item in eligible[:5]:
+        lines.append(f"{symbol}: BULLISH TECHNICAL WATCH | latest close USD {float(item['price']):.2f}; RSI {float(item['rsi']):.1f}; ATR USD {float(item['atr']):.2f}.")
+        plan = plan_by_symbol.get(symbol)
+        if plan:
+            lines.append(
+                f"  Conditional trigger USD {float(plan['entry_trigger']):.2f}; "
+                f"stop reference USD {float(plan['stop']):.2f}; "
+                f"target reference USD {float(plan['target']):.2f}; "
+                f"reward/risk {float(plan['reward_risk_ratio']):.1f}:1."
+            )
+            lines.append("  Share quantity is withheld until live CHF/USD conversion and available cash are reconciled.")
+        lines.append("  Confidence: LOW to MEDIUM; based on technical rules only. Fundamental catalysts and full-market breadth are not connected.")
+    return lines
+
+
+def render_intelligence_report(
+    report_mode: str,
+    bars: dict[str, object],
+    quotes: dict[str, dict[str, object]],
+    analyses_list: list[dict[str, object]],
+    news: list[dict[str, object]],
+    trade_plans: list[dict[str, object]],
+    news_errors: list[str],
+    trading_capital_chf: float,
+) -> str:
+    mode = report_mode.upper()
+    if mode not in {"PRE_MARKET", "POST_MARKET"}:
+        raise ValueError("report_mode must be PRE_MARKET or POST_MARKET.")
+
+    now_zurich = datetime.now(timezone.utc).astimezone(ZURICH)
+    now_ny = datetime.now(timezone.utc).astimezone(NEW_YORK)
+    analyses = {str(item.get("symbol")): item for item in analyses_list}
+    outlook, outlook_reason = _market_assessment(
+        {symbol: _bar_metrics(bars.get(symbol)) for symbol in MARKET_PROXIES},
+        analyses,
+    )
+    mode_title = "PRE-MARKET INTELLIGENCE" if mode == "PRE_MARKET" else "POST-MARKET INTELLIGENCE"
+    date_label = now_ny.strftime("%d %b %Y")
+    lines = [
+        "PERSONAL INVESTMENT INTELLIGENCE",
+        f"{mode_title} | {date_label}",
+        f"Generated {now_zurich.strftime('%Y-%m-%d %H:%M')} Europe/Zurich | {now_ny.strftime('%Y-%m-%d %H:%M')} America/New_York",
+        "GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.",
+        "",
+        "EXECUTIVE MARKET SNAPSHOT",
+        f"Overall market assessment: {outlook}.",
+        f"Reason: {outlook_reason}",
+        f"Research confidence: LOW to MEDIUM; market direction is a rule-based summary of ETF proxies, not a forecast.",
+        "",
+        "MARKET DASHBOARD",
+    ]
+    lines.extend(_market_dashboard_lines(bars, quotes, mode))
+    lines.append("")
+
+    if mode == "PRE_MARKET":
+        lines.extend([
+            "GLOBAL TOP NEWS — PRIORITISED",
+            "Coverage includes broad GDELT-indexed global headlines and Alpaca company/market news. Headlines are leads; read linked sources before acting.",
+        ])
+        lines.extend(_news_lines(news, 10))
+        lines.extend([
+            "ECONOMIC CALENDAR",
+            "No dedicated verified economic-calendar provider is connected. Today’s CPI/PPI/jobs/GDP/PMI and central-bank event schedule, previous readings, consensus and actuals are therefore not populated. No event values are invented.",
+            "",
+            "CORPORATE EARNINGS & MAJOR ANNOUNCEMENTS",
+            "Company announcements detected in connected news feeds are shown above. A verified forward earnings-calendar provider is not connected; upcoming release dates and before/after-close labels are unavailable.",
+            "",
+            "PERSONAL PORTFOLIO INTELLIGENCE — SIX HOLDINGS",
+        ])
+        lines.extend(_holding_lines(bars, quotes, analyses, mode))
+        lines.extend([
+            "US MARKET OPPORTUNITY SCANNER",
+        ])
+        lines.extend(_opportunity_lines(analyses, trade_plans, mode))
+        lines.extend([
+            "",
+            "TODAY'S STRATEGY",
+            f"Market regime: {outlook}. {outlook_reason}",
+            "Long-term holdings and the CHF 1,000 short-term cash account are analysed separately.",
+            f"Short-term account: CHF {trading_capital_chf:,.0f} | {TRADING_STYLE} | {TRADING_ACCOUNT_TYPE}. No leverage, margin or automated execution.",
+            "Priority: preserve capital, wait for evidence, and do not force a trade on a quiet or mixed day.",
+            "Key limitations today: full-market screener, live futures/VIX/spot FX, economic calendar, dedicated fundamentals/analyst data and London equity data are not connected.",
+        ])
+    else:
+        lines.extend([
+            "US MARKET CLOSING REPORT",
+            "The latest completed daily bars below provide the market close and percentage change. ETF proxies are not the official index closing values.",
+        ])
+        lines.extend(_market_dashboard_lines(bars, quotes, mode))
+        lines.extend([
+            "",
+            "BIGGEST MOVERS — CURATED WATCHLIST",
+        ])
+        movers: list[tuple[str, float]] = []
+        for symbol, frame in bars.items():
+            metrics = _bar_metrics(frame)
+            if metrics and metrics.get("change_pct") is not None:
+                movers.append((symbol, float(metrics["change_pct"])))
+        movers.sort(key=lambda pair: abs(pair[1]), reverse=True)
+        if movers:
+            for symbol, change in movers[:8]:
+                lines.append(f"{symbol}: {_pct(change)} on the latest completed session.")
+        else:
+            lines.append("No verified daily mover data available.")
+        lines.extend([
+            "",
+            "GLOBAL NEWS RECAP — NEW DEVELOPMENTS",
+        ])
+        lines.extend(_news_lines(news, 10))
+        lines.extend([
+            "PERSONAL PORTFOLIO PERFORMANCE — SIX HOLDINGS",
+        ])
+        lines.extend(_holding_lines(bars, quotes, analyses, mode))
+        lines.extend([
+            "INSTITUTIONAL & INSIDER ACTIVITY",
+            "SEC 13F ownership, insider transactions, short-interest updates, options flow and block-trade feeds are not connected. Regulatory filings are delayed disclosures and will not be presented as real-time activity.",
+            "",
+            "SHORT-TERM TRADING REVIEW",
+            f"Trading account: CHF {trading_capital_chf:,.0f} | {TRADING_STYLE} | {TRADING_ACCOUNT_TYPE}.",
+            "No user-confirmed executions or broker transaction feed are connected. The system will not assume that any research idea was traded.",
+            "Current actionable setup review:",
+        ])
+        lines.extend(_opportunity_lines(analyses, trade_plans, mode))
+        lines.extend([
+            "",
+            "NEXT SESSION OUTLOOK — THREE SCENARIOS",
+            "BULLISH: more than one major index ETF proxy advances, the SPY proxy remains above its 50-day trend reference, and no adverse high-impact catalyst invalidates the move.",
+            "BASE CASE: index proxies and trend indicators remain mixed; wait for clearer breadth, company catalysts and economic data rather than forcing a position.",
+            "BEARISH: broad ETF proxies weaken, the SPY proxy falls below its 50-day trend reference, or a verified macro/geopolitical shock materially changes risk appetite.",
+            "These are conditional scenarios, not price predictions. Each scenario is invalidated by contrary price action or new verified information.",
+            "",
+            "DAILY FINANCIAL EDUCATION",
+        ])
+        topic, definition = EDUCATION_TOPICS[now_ny.timetuple().tm_yday % len(EDUCATION_TOPICS)]
+        lines.append(f"{topic} {definition}")
+
+    if news_errors:
+        lines.extend([
+            "",
+            "DATA QUALITY & CONNECTIVITY",
+            "One or more news feeds were unavailable: " + ", ".join(sorted(set(news_errors))) + ".",
+        ])
+    lines.extend([
+        "",
+        "DATA SOURCES & LIMITATIONS",
+        "Market bars and latest quotes: Alpaca IEX feed. IEX is one exchange feed, not the consolidated SIP feed; pre-market quotes may be unavailable or incomplete.",
+        "Global headlines: GDELT-indexed news; company-specific headlines: Alpaca News. Headline classification is heuristic and not a substitute for opening the source article.",
+        "The following are not connected yet: official global macro calendar, FRED macro series, SEC ownership/insider workflows, verified company financial statements and analyst estimates, options flow, London Stock Exchange prices, spot FX/commodities, VIX and index futures.",
+        "No position size, cost basis or personal portfolio P&L is calculated because quantities and cost bases have not been supplied.",
+        "",
+        "FINAL ACTION SUMMARY",
+        "WHAT MATTERS: use the market snapshot and verified news to understand the environment before reviewing individual holdings.",
+        "WHAT TO MONITOR: company-specific catalysts, trend changes, unusual volume and upcoming verified economic releases.",
+        "WHAT TO AVOID: reacting to a single indicator, treating headlines as confirmed causes, or forcing a trade when evidence is mixed.",
+        "NO ACTION is a valid outcome.",
+        "",
+        "This is an advisory-only research report, not personalised financial advice. No orders are submitted, modified or cancelled.",
+    ])
+    return "\n".join(lines)
 
 
 def render_report(
@@ -86,293 +392,109 @@ def render_report(
     max_position_value_usd: float = 250.0,
     report_mode: str = "POST_MARKET",
 ) -> str:
-    backtests = backtests or {}
-    news = news or []
-    trade_plans = trade_plans or []
-
-    generated = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Zurich"))
-    report_mode = report_mode.upper()
-    if report_mode not in {"PRE_MARKET", "POST_MARKET"}:
-        raise ValueError("report_mode must be PRE_MARKET or POST_MARKET.")
-    mode_label = "盘前简报（纽约 08:45，开盘前45分钟）" if report_mode == "PRE_MARKET" else "盘后简报（纽约 16:30，收盘后30分钟）"
-    bullish_count = sum(item.get("signal") == "BULLISH_SETUP" for item in results)
-    bearish_count = sum(item.get("signal") == "BEARISH_SETUP" for item in results)
-    clear_count = bullish_count + bearish_count
-
+    """Backward-compatible lightweight report entry point."""
     lines = [
-        f"美国市场每日投资简报｜{mode_label}",
-        f"生成时间：{generated.strftime('%Y-%m-%d %H:%M')}（瑞士时间）",
-        "",
-        "【本期报告怎么看】",
-        (
-            "本邮件在美股开盘前生成。行情部分使用最近一个已完成交易日的日线数据，"
-            "不包含实时盘前报价、股指期货或盘前成交量；新闻窗口为最近18小时。"
-            if report_mode == "PRE_MARKET"
-            else "本邮件在美股常规交易时段结束后生成。行情部分使用最近一个已完成交易日的日线数据；"
-                 "新闻窗口为最近24小时。"
-        ),
-        "",
-        "【先看结论】",
+        "US MARKET DAILY RESEARCH",
+        f"Generated: {datetime.now(timezone.utc).isoformat()}",
+        "ADVISORY ONLY — no orders are placed.",
     ]
-    if not results:
-        lines.append("没有取得监控列表的行情数据。")
-    elif clear_count == 0:
-        lines.append("今天没有任何标的同时满足模型设定的偏多或偏空条件。")
-        lines.append("对新手的读法：这份报告没有给出明确的入场机会；先观察，不必为了交易而交易。")
-    else:
-        lines.append(f"今天有 {bullish_count} 个偏多观察信号、{bearish_count} 个偏空观察信号。")
-        lines.append("信号仅供进一步研究，不是自动买入或卖出指令。")
-
-    lines.extend([
-        "",
-        "【你正在看的是什么】",
-        "SPY = 标普500 ETF；QQQ = 纳斯达克100 ETF；AAPL = 苹果；MSFT = 微软；NVDA = 英伟达。",
-        "ETF是一篮子股票，不是单一公司股票。",
-        "",
-        "【逐只股票怎么读】",
-    ])
-
     for item in results:
-        symbol = str(item.get("symbol", "未知"))
-        signal = str(item.get("signal", "UNKNOWN"))
-        label = SIGNAL_NAMES.get(signal, signal)
-        lines.append(f"{symbol}（{SYMBOL_NAMES.get(symbol, '个股')}）— {label}")
-
-        if signal in {"INSUFFICIENT_DATA", "DATA_QUALITY_WARNING"}:
-            for note in item.get("notes", []):
-                lines.append(f"  数据提示：{note}")
-            lines.append("")
-            continue
-
-        price = float(item["price"])
-        ema20 = float(item["ema20"])
-        ema50 = float(item["ema50"])
-        rsi_value = float(item["rsi"])
-        atr_value = float(item["atr"])
-        atr_pct = float(item.get("atr_pct", 0.0))
-        session_change = float(item.get("session_change_pct", 0.0))
-        change_word = "上涨" if session_change > 0 else "下跌" if session_change < 0 else "持平"
-        session_label = "上一交易日" if report_mode == "PRE_MARKET" else "最近完成的交易日"
-        lines.append(f"  {session_label}收盘价：USD {price:.2f}（较前一交易日{change_word} {abs(session_change):.2f}%）")
-        lines.append(
-            f"  当日开盘/最高/最低：USD {float(item.get('session_open', price)):.2f} / "
-            f"{float(item.get('session_high', price)):.2f} / {float(item.get('session_low', price)):.2f}"
-        )
-        lines.append(f"  趋势：20日线 USD {ema20:.2f}；50日线 USD {ema50:.2f}。{_trend_text(str(item.get('trend_reading', '')))}")
-        lines.append(f"  RSI：{_rsi_text(rsi_value, str(item.get('rsi_reading', '')))}")
-        lines.append(f"  动能：{_macd_text(str(item.get('macd_reading', '')))}")
-        volatility = "较高" if atr_pct >= 4 else "偏高" if atr_pct >= 2 else "中等" if atr_pct >= 1 else "相对较低"
-        lines.append(
-            f"  波动：ATR约 USD {atr_value:.2f}，相当于股价的 {atr_pct:.2f}%（近期典型日波动幅度，方向不确定，{volatility}）。"
-        )
-        lines.append(f"  一句话理解：{_plain_summary(item)}")
-        lines.append("")
-
-    lines.extend([
-        "【这些指标的简单定义】",
-        "20日线：更关注最近约20个交易日的价格趋势；50日线：观察约50个交易日的中期趋势。",
-        "RSI：动能强弱指标；低于30常被称为超卖，高于70常被称为超买，但不代表必然反转。",
-        "MACD柱：正值表示MACD线在信号线上方；负值表示在下方。它只是一项动能参考。",
-        "ATR：近期典型波动幅度，不是预测明天会涨跌多少。",
-        "",
-        "【历史策略测试：这套规则过去表现如何】",
-        "模型规则：20日线/50日线趋势 + MACD动能 + RSI区间；以前一交易日收盘数据判断，下一交易日开盘模拟进场。",
-        "模拟使用ATR止损和2倍ATR目标，并假设每次进出场各有5个基点滑点；不含税费和佣金。",
-    ])
-
-    if not backtests:
-        lines.append("目前没有历史回测数据。")
-    for symbol, metrics in backtests.items():
-        if metrics.get("status") != "OK":
-            lines.append(f"{symbol}：暂不报告绩效（{metrics.get('status')}）：{metrics.get('note', '')}")
-            continue
-        pf = metrics.get("profit_factor")
-        pf_text = str(pf) if pf is not None else "无法计算"
-        ret = float(metrics["total_return_pct"])
-        benchmark = float(metrics["benchmark_return_pct"])
-        verdict = "回测中盈利总额大于亏损总额" if isinstance(pf, (int, float)) and pf > 1 else "回测中亏损总额不低于盈利总额" if isinstance(pf, (int, float)) else "交易样本不足以判断盈亏因子"
-        lines.append(
-            f"{symbol}（{metrics.get('start_date')}至{metrics.get('end_date')}）："
-            f"交易 {metrics['trade_count']} 次；胜率 {float(metrics['win_rate_pct']):.1f}%；"
-            f"盈亏因子 {pf_text}；策略收益 {ret:.2f}%；"
-            f"同区间20%仓位买入持有收益 {benchmark:.2f}%；"
-            f"最大回撤 {float(metrics['max_drawdown_pct']):.2f}%。"
-        )
-        lines.append(f"  解读：{verdict}。历史模拟不是未来保证；回测结果也不等于实盘收益。")
-    lines.extend([
-        "胜率=盈利交易占全部交易的比例；盈亏因子=总盈利金额除以总亏损金额；高于1才代表毛盈利大于毛亏损。",
-        "最大回撤=模拟账户从某个高点跌到之后低点的最大幅度。比较策略和基准时，要同时看收益和回撤。",
-        "",
-        "【过去24小时新闻】",
-    ])
-
+        lines.append(f"{item.get('symbol')}: {item.get('signal')}")
     if news_error:
-        lines.append(f"新闻源暂时不可用（错误类型：{news_error}）。")
-    elif not news:
-        lines.append("没有取得监控股票相关的新闻。")
-    else:
-        for article in news[:10]:
-            symbols = ",".join(str(s) for s in article.get("symbols", [])) or "未标注股票"
-            risk = NEWS_RISK_NAMES.get(str(article.get("risk_level")), str(article.get("risk_level")))
-            sentiment = NEWS_SENTIMENT_NAMES.get(str(article.get("sentiment")), str(article.get("sentiment")))
-            lines.append(f"{symbols}｜{risk}｜{sentiment}｜{article.get('headline')}")
-            if article.get("risk_terms"):
-                lines.append("  命中的风险词：" + "、".join(str(t) for t in article["risk_terms"]))
-            if article.get("url"):
-                lines.append("  原文：" + str(article["url"]))
-        lines.append("说明：新闻分类目前使用关键词规则，不是人工核实，也不是经过训练的金融新闻AI模型。请打开原文确认。")
-    lines.append("")
-
-    lines.append("【条件交易计划：只有条件满足时才进一步研究】")
-    if not trade_plans:
-        lines.append("今天没有标的通过全部入场和风险过滤条件。没有建议的候选交易。")
-    for plan in trade_plans:
-        lines.extend([
-            f"{plan['symbol']}：观察触发价 USD {float(plan['entry_trigger']):.2f}",
-            f"  参考止损 USD {float(plan['stop']):.2f}；参考目标价 USD {float(plan['target']):.2f}；计划盈亏比 1:{float(plan['reward_risk_ratio']):.1f}。",
-            f"  模型计算上限 {plan['shares']} 股；对应金额约 USD {float(plan['estimated_position_value']):.2f}；计划风险约 USD {float(plan['estimated_risk']):.2f}。",
-            f"  条件：{plan['condition']}",
-            "  注意：触发价不是买入订单；止损也不保证能按指定价格成交，跳空时实际损失可能更大。",
-        ])
-    lines.extend([
-        "",
-        "【当前风险参数】",
-        f"单日总风险预算：USD {daily_risk_budget_usd:.2f}；单只股票金额上限：USD {max_position_value_usd:.2f}。",
-        "",
-        "【你每天只需先看这三件事】",
-        "1. 先看最上面的结论：今天有没有符合规则的候选机会。",
-        "2. 再看逐只股票的趋势、RSI和动能是否一致；不要只看某一个指标。",
-        "3. 最后看回测和新闻风险。回测不佳或新闻有重大风险时，不要因为出现偏多信号就忽略风险。",
-        "",
-        "本报告为研究辅助信息，不是个性化投资建议。系统严格只提供分析，不会自动下单。",
-    ])
+        lines.append(f"News unavailable: {news_error}")
+    if not results:
+        lines.append("No market data available.")
     return "\n".join(lines)
 
 
-
 def render_html_report(report_text: str, report_mode: str = "POST_MARKET") -> str:
-    """Create a responsive, email-client-friendly HTML edition with a text fallback."""
+    """Responsive, email-client-friendly HTML layout with a plain-text fallback."""
     lines = report_text.splitlines()
-    title = lines[0] if lines else "Investment OS — US Market Briefing"
-    timestamp = lines[1] if len(lines) > 1 else ""
+    title = lines[0] if lines else "PERSONAL INVESTMENT INTELLIGENCE"
+    subtitle = lines[1] if len(lines) > 1 else ""
+    timestamp = lines[2] if len(lines) > 2 else ""
     mode = "PRE_MARKET" if report_mode.upper() == "PRE_MARKET" else "POST_MARKET"
-    badge = "盘前 · 开盘前45分钟" if mode == "PRE_MARKET" else "盘后 · 收盘后30分钟"
+    badge = "PRE-MARKET INTELLIGENCE" if mode == "PRE_MARKET" else "POST-MARKET INTELLIGENCE"
 
     sections: list[tuple[str, list[str]]] = []
     current_heading: str | None = None
     current_lines: list[str] = []
-    for line in lines[2:]:
-        if line.startswith("【") and line.endswith("】"):
+    for line in lines[3:]:
+        if line.isupper() and len(line) < 90 and line.strip():
             if current_heading is not None:
                 sections.append((current_heading, current_lines))
-            current_heading = line[1:-1]
+            current_heading = line
             current_lines = []
         else:
             current_lines.append(line)
     if current_heading is not None:
         sections.append((current_heading, current_lines))
     elif current_lines:
-        sections.append(("简报", current_lines))
+        sections.append(("REPORT", current_lines))
 
     def linkify(value: str) -> str:
         escaped = html_lib.escape(value)
-        pattern = r"(https?://[^\s<>]+)"
         return re.sub(
-            pattern,
+            r"(https?://[^\s<>]+)",
             lambda match: (
                 '<a href="' + html_lib.escape(match.group(1), quote=True)
-                + '" style="color:#2563eb;text-decoration:underline;">'
+                + '" style="color:#3978D5;text-decoration:underline;">'
                 + match.group(1) + "</a>"
             ),
             escaped,
         )
 
     blocks: list[str] = []
-    ticker_pattern = re.compile(r"^([A-Z]{1,6})（(.+?)）— (.+)$")
     for heading, section_lines in sections:
-        if not section_lines and not heading:
-            continue
         blocks.append(
             '<tr><td style="padding:22px 24px 8px 24px;">'
-            '<div style="font-size:17px;font-weight:700;color:#10223d;border-bottom:2px solid #e8edf5;padding-bottom:9px;">'
+            '<div style="font-size:17px;font-weight:700;color:#172033;border-bottom:2px solid #E4E8EF;padding-bottom:9px;">'
             + html_lib.escape(heading)
             + "</div></td></tr>"
         )
-        rendered: list[str] = []
         for line in section_lines:
             if not line.strip():
                 continue
-            match = ticker_pattern.match(line)
-            if match:
-                symbol, name, status = match.groups()
-                if "偏多" in status:
-                    color, bg = "#166534", "#dcfce7"
-                elif "偏空" in status:
-                    color, bg = "#991b1b", "#fee2e2"
-                elif "警告" in status:
-                    color, bg = "#92400e", "#fef3c7"
-                else:
-                    color, bg = "#475569", "#f1f5f9"
-                rendered.append(
-                    '<tr><td style="padding:12px 24px 3px 24px;">'
-                    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-                    'style="border:1px solid #e5eaf2;border-radius:10px;background:#ffffff;">'
-                    '<tr><td style="padding:12px 14px;">'
-                    '<span style="font-size:15px;font-weight:700;color:#10223d;">'
-                    + html_lib.escape(symbol + " · " + name)
-                    + '</span><span style="float:right;padding:4px 8px;border-radius:20px;background:'
-                    + bg + ";color:" + color + ';font-size:12px;font-weight:700;">'
-                    + html_lib.escape(status)
-                    + "</span></td></tr></table></td></tr>"
-                )
-                continue
-            if "｜" in line and ("高风险" in line or "值得留意" in line or "未命中" in line):
-                bg = "#fff1f2" if "高风险" in line else "#f8fafc"
-                rendered.append(
-                    '<tr><td style="padding:5px 24px;"><div style="padding:10px 12px;background:'
-                    + bg + ';border-radius:8px;font-size:13px;line-height:1.6;color:#243247;">'
+            if line.startswith("[CRITICAL]") or line.startswith("[HIGH]"):
+                background = "#FCE8E8" if line.startswith("[CRITICAL]") else "#FFF2E0"
+                color = "#A61B1B" if line.startswith("[CRITICAL]") else "#9A5A00"
+                blocks.append(
+                    '<tr><td style="padding:4px 24px;"><div style="padding:9px 12px;border-radius:7px;background:'
+                    + background + ';color:' + color + ';font-size:12px;font-weight:700;">'
                     + linkify(line) + "</div></td></tr>"
                 )
                 continue
-            if "没有任何标的同时满足" in line or "没有标的通过全部" in line:
-                rendered.append(
-                    '<tr><td style="padding:7px 24px;"><div style="padding:13px 15px;background:#fff7ed;'
-                    'border-left:4px solid #f59e0b;border-radius:7px;color:#7c2d12;font-weight:600;">'
+            if line.startswith("BUY") or line.startswith("AVOID") or line.startswith("NO HIGH-CONVICTION"):
+                blocks.append(
+                    '<tr><td style="padding:4px 24px;"><div style="padding:10px 13px;background:#F4F6F9;border-left:3px solid #3978D5;border-radius:6px;">'
                     + linkify(line) + "</div></td></tr>"
                 )
                 continue
             indent = line.startswith("  ")
             style = (
-                "padding:3px 24px 3px 38px;font-size:13px;color:#475569;line-height:1.65;"
+                "padding:3px 24px 3px 38px;font-size:12px;color:#64748B;line-height:1.6;"
                 if indent
-                else "padding:4px 24px;font-size:14px;color:#243247;line-height:1.7;"
+                else "padding:4px 24px;font-size:13px;color:#172033;line-height:1.65;"
             )
-            rendered.append(
-                '<tr><td style="' + style + '">' + linkify(line.strip()) + "</td></tr>"
-            )
-        blocks.extend(rendered)
+            blocks.append('<tr><td style="' + style + '">' + linkify(line.strip()) + "</td></tr>")
 
     return (
-        '<!doctype html><html><body style="margin:0;padding:0;background:#f1f5f9;'
-        'font-family:Arial,Helvetica,sans-serif;color:#243247;">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;">'
-        '<tr><td align="center" style="padding:24px 10px;">'
-        '<table role="presentation" width="680" cellpadding="0" cellspacing="0" '
-        'style="width:100%;max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;">'
-        '<tr><td style="padding:25px 26px;background:#10223d;color:#ffffff;">'
-        '<div style="font-size:11px;letter-spacing:1.8px;color:#b8c7dd;font-weight:700;">INVESTMENT OS · US EQUITIES</div>'
-        '<h1 style="margin:12px 0 8px 0;font-size:23px;line-height:1.35;color:#ffffff;">'
-        + html_lib.escape(title)
-        + '</h1><div style="font-size:13px;color:#d4deeb;">'
-        + html_lib.escape(timestamp)
-        + '</div><div style="display:inline-block;margin-top:14px;padding:6px 11px;border-radius:20px;'
-        'background:#dbeafe;color:#1d4ed8;font-size:12px;font-weight:700;">'
+        '<!doctype html><html><body style="margin:0;padding:0;background:#F4F6F9;font-family:Inter,Arial,Helvetica,sans-serif;color:#172033;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F6F9;"><tr><td align="center" style="padding:22px 8px;">'
+        '<table role="presentation" width="700" cellpadding="0" cellspacing="0" style="width:100%;max-width:700px;background:#FFFFFF;border-radius:12px;overflow:hidden;">'
+        '<tr><td style="padding:26px 28px;background:#101D32;color:#FFFFFF;">'
+        '<div style="font-size:11px;letter-spacing:1.6px;color:#BDCBDE;font-weight:700;">PERSONAL INVESTMENT INTELLIGENCE</div>'
+        '<h1 style="margin:12px 0 7px 0;font-size:25px;line-height:1.3;color:#FFFFFF;">'
         + html_lib.escape(badge)
-        + '</div></td></tr>'
+        + '</h1><div style="font-size:14px;color:#FFFFFF;font-weight:600;">'
+        + html_lib.escape(subtitle)
+        + '</div><div style="margin-top:8px;font-size:12px;color:#BDCBDE;">'
+        + html_lib.escape(timestamp)
+        + '</div><div style="margin-top:14px;font-size:11px;letter-spacing:1px;color:#9FB4D0;">GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.</div>'
+        '</td></tr>'
         + "".join(blocks)
-        + '<tr><td style="padding:22px 24px;background:#f8fafc;border-top:1px solid #e5eaf2;'
-        'font-size:12px;line-height:1.6;color:#64748b;">'
-        'Advisory only · 不会自动下单。新闻关键词分类和历史回测仅供研究，不保证未来结果。'
-        '<br>如邮件客户端无法完整显示，请阅读同一封邮件的纯文字版本。'
+        + '<tr><td style="padding:20px 24px;background:#F4F6F9;border-top:1px solid #E4E8EF;font-size:11px;line-height:1.6;color:#64748B;">'
+        'ADVISORY ONLY · No orders are executed. Data availability, timestamps and limitations are identified in the report. '
+        'If HTML is unavailable, use the plain-text alternative.'
         '</td></tr></table></td></tr></table></body></html>'
     )

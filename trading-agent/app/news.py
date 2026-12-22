@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta, timezone
+import re
 
 from alpaca.data.historical.news import NewsClient
 from alpaca.data.requests import NewsRequest
@@ -71,6 +71,7 @@ def fetch_latest_news(
         end=now,
         limit=limit,
         sort="desc",
+        include_content=True,
     )
     response = client.get_news(request)
     frame = response.df
