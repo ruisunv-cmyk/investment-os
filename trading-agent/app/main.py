@@ -179,9 +179,9 @@ def main() -> None:
     )
     html_report = render_html_report(report, report_mode=report_mode)
 
-    label = "PRE-MARKET" if report_mode == "PRE_MARKET" else "POST-MARKET"
+    label = "盘前" if report_mode == "PRE_MARKET" else "盘后"
     test_marker = "[TEST] " if test_email_mode else ""
-    subject = f"{test_marker}[{label}] Global Investment Intelligence | {market_now.strftime('%d %b %Y')}"
+    subject = f"{test_marker}【美股{label}】全球投资情报｜{market_now.strftime('%d %b %Y')}"
     run_kind = "test" if test_email_mode else "scheduled"
     idempotency_key = f"investment-os:{report_date}:{report_mode.lower()}:{run_kind}"
 

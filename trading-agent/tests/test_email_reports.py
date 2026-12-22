@@ -8,10 +8,10 @@ class EmailReportTests(unittest.TestCase):
         report = render_intelligence_report(
             "PRE_MARKET", {}, {}, [], [], [], [], 1000.0
         )
-        self.assertIn("PRE-MARKET INTELLIGENCE", report)
-        self.assertIn("GLOBAL TOP NEWS", report)
-        self.assertIn("ECONOMIC CALENDAR", report)
-        self.assertIn("No dedicated verified economic-calendar provider is connected", report)
+        self.assertIn("美股盘前全球投资情报", report)
+        self.assertIn("全球重大财经事件", report)
+        self.assertIn("今日经济日历", report)
+        self.assertIn("尚未接入经过验证的经济日历数据源", report)
         self.assertIn("HSAI", report)
         self.assertIn("RR.L", report)
 
@@ -19,12 +19,12 @@ class EmailReportTests(unittest.TestCase):
         report = render_intelligence_report(
             "POST_MARKET", {}, {}, [], [], [], [], 1000.0
         )
-        self.assertIn("POST-MARKET INTELLIGENCE", report)
-        self.assertIn("NEXT SESSION OUTLOOK", report)
+        self.assertIn("美股盘后全球投资研究报告", report)
+        self.assertIn("下一交易日情景分析", report)
         self.assertIn("BULLISH:", report)
         self.assertIn("BASE CASE:", report)
         self.assertIn("BEARISH:", report)
-        self.assertIn("DAILY FINANCIAL EDUCATION", report)
+        self.assertIn("今日投资知识", report)
 
     def test_html_email_has_branding_and_clickable_source_link(self):
         plain = (
@@ -40,9 +40,9 @@ class EmailReportTests(unittest.TestCase):
         )
         html = render_html_report(plain, report_mode="PRE_MARKET")
         self.assertIn("PERSONAL INVESTMENT INTELLIGENCE", html)
-        self.assertIn("PRE-MARKET INTELLIGENCE", html)
+        self.assertIn("美股盘前全球投资情报", html)
         self.assertIn('href="https://example.com/news"', html)
-        self.assertIn("GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.", html)
+        self.assertIn("全球市场 · 个人投资组合 · 投资决策", html)
 
 
 if __name__ == "__main__":

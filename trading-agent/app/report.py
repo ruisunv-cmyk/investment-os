@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 import html as html_lib
 import re
 
+from .email_theme import localize_report_text, render_premium_email
+
 from .portfolio import (
     HOLDINGS,
     HOLDING_BY_SYMBOL,
@@ -384,7 +386,7 @@ def render_intelligence_report(
         "",
         "This is an advisory-only research report, not personalised financial advice. No orders are submitted, modified or cancelled.",
     ])
-    return "\n".join(lines)
+    return localize_report_text("\n".join(lines))
 
 
 def render_report(
@@ -413,93 +415,5 @@ def render_report(
 
 
 def render_html_report(report_text: str, report_mode: str = "POST_MARKET") -> str:
-    """Responsive, email-client-friendly HTML layout with a plain-text fallback."""
-    lines = report_text.splitlines()
-    title = lines[0] if lines else "PERSONAL INVESTMENT INTELLIGENCE"
-    subtitle = lines[1] if len(lines) > 1 else ""
-    timestamp = lines[2] if len(lines) > 2 else ""
-    mode = "PRE_MARKET" if report_mode.upper() == "PRE_MARKET" else "POST_MARKET"
-    badge = "PRE-MARKET INTELLIGENCE" if mode == "PRE_MARKET" else "POST-MARKET INTELLIGENCE"
-
-    sections: list[tuple[str, list[str]]] = []
-    current_heading: str | None = None
-    current_lines: list[str] = []
-    for line in lines[3:]:
-        if line.isupper() and len(line) < 90 and line.strip():
-            if current_heading is not None:
-                sections.append((current_heading, current_lines))
-            current_heading = line
-            current_lines = []
-        else:
-            current_lines.append(line)
-    if current_heading is not None:
-        sections.append((current_heading, current_lines))
-    elif current_lines:
-        sections.append(("REPORT", current_lines))
-
-    def linkify(value: str) -> str:
-        escaped = html_lib.escape(value)
-        return re.sub(
-            r"(https?://[^\s<>]+)",
-            lambda match: (
-                '<a href="' + html_lib.escape(match.group(1), quote=True)
-                + '" style="color:#3978D5;text-decoration:underline;">'
-                + match.group(1) + "</a>"
-            ),
-            escaped,
-        )
-
-    blocks: list[str] = []
-    for heading, section_lines in sections:
-        blocks.append(
-            '<tr><td style="padding:22px 24px 8px 24px;">'
-            '<div style="font-size:17px;font-weight:700;color:#172033;border-bottom:2px solid #E4E8EF;padding-bottom:9px;">'
-            + html_lib.escape(heading)
-            + "</div></td></tr>"
-        )
-        for line in section_lines:
-            if not line.strip():
-                continue
-            if line.startswith("[CRITICAL]") or line.startswith("[HIGH]"):
-                background = "#FCE8E8" if line.startswith("[CRITICAL]") else "#FFF2E0"
-                color = "#A61B1B" if line.startswith("[CRITICAL]") else "#9A5A00"
-                blocks.append(
-                    '<tr><td style="padding:4px 24px;"><div style="padding:9px 12px;border-radius:7px;background:'
-                    + background + ';color:' + color + ';font-size:12px;font-weight:700;">'
-                    + linkify(line) + "</div></td></tr>"
-                )
-                continue
-            if line.startswith("BUY") or line.startswith("AVOID") or line.startswith("NO HIGH-CONVICTION"):
-                blocks.append(
-                    '<tr><td style="padding:4px 24px;"><div style="padding:10px 13px;background:#F4F6F9;border-left:3px solid #3978D5;border-radius:6px;">'
-                    + linkify(line) + "</div></td></tr>"
-                )
-                continue
-            indent = line.startswith("  ")
-            style = (
-                "padding:3px 24px 3px 38px;font-size:12px;color:#64748B;line-height:1.6;"
-                if indent
-                else "padding:4px 24px;font-size:13px;color:#172033;line-height:1.65;"
-            )
-            blocks.append('<tr><td style="' + style + '">' + linkify(line.strip()) + "</td></tr>")
-
-    return (
-        '<!doctype html><html><body style="margin:0;padding:0;background:#F4F6F9;font-family:Inter,Arial,Helvetica,sans-serif;color:#172033;">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F6F9;"><tr><td align="center" style="padding:22px 8px;">'
-        '<table role="presentation" width="700" cellpadding="0" cellspacing="0" style="width:100%;max-width:700px;background:#FFFFFF;border-radius:12px;overflow:hidden;">'
-        '<tr><td style="padding:26px 28px;background:#101D32;color:#FFFFFF;">'
-        '<div style="font-size:11px;letter-spacing:1.6px;color:#BDCBDE;font-weight:700;">PERSONAL INVESTMENT INTELLIGENCE</div>'
-        '<h1 style="margin:12px 0 7px 0;font-size:25px;line-height:1.3;color:#FFFFFF;">'
-        + html_lib.escape(badge)
-        + '</h1><div style="font-size:14px;color:#FFFFFF;font-weight:600;">'
-        + html_lib.escape(subtitle)
-        + '</div><div style="margin-top:8px;font-size:12px;color:#BDCBDE;">'
-        + html_lib.escape(timestamp)
-        + '</div><div style="margin-top:14px;font-size:11px;letter-spacing:1px;color:#9FB4D0;">GLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.</div>'
-        '</td></tr>'
-        + "".join(blocks)
-        + '<tr><td style="padding:20px 24px;background:#F4F6F9;border-top:1px solid #E4E8EF;font-size:11px;line-height:1.6;color:#64748B;">'
-        'ADVISORY ONLY · No orders are executed. Data availability, timestamps and limitations are identified in the report. '
-        'If HTML is unavailable, use the plain-text alternative.'
-        '</td></tr></table></td></tr></table></body></html>'
-    )
+    """Render the localized report in the responsive Luxe email design."""
+    return render_premium_email(localize_report_text(report_text), report_mode)
