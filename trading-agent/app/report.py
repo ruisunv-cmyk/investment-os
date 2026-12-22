@@ -21,6 +21,7 @@ def render_report(
         "ADVISORY ONLY — no orders are placed, modified, or cancelled.",
         "Signals and keyword news scores are research aids, not forecasts or guarantees.",
         "Market data uses Alpaca IEX and may not match a consolidated all-exchange feed.",
+        "Historical bars request split/dividend adjustment; the backtest also blocks detected extreme price discontinuities.",
         "",
         "1) TECHNICAL WATCHLIST",
     ]
@@ -32,22 +33,25 @@ def render_report(
 
     lines.append("2) HISTORICAL STRATEGY BACKTEST")
     lines.append("Long-only EMA20/EMA50 + MACD + RSI setup; prior-close signal, next-session open execution.")
-    lines.append("Uses ATR stop/target, 5 bps adverse slippage per side; excludes dividends, taxes and commissions.")
+    lines.append("Uses ATR stop/target, 5 bps adverse slippage per side; excludes taxes and commissions.")
     if not backtests:
         lines.append("No backtest results are available.")
     for symbol, metrics in backtests.items():
         if metrics.get("status") != "OK":
-            lines.append(f"{symbol}: {metrics.get('note', 'Insufficient data')}")
+            lines.append(f"{symbol}: {metrics.get('status')} — {metrics.get('note', 'No performance metrics available.')}")
             continue
         pf = metrics.get("profit_factor")
         pf_text = str(pf) if pf is not None else "n/a"
         lines.append(
-            f"{symbol}: trades={metrics['trade_count']}; win rate={float(metrics['win_rate_pct']):.1f}%; "
-            f"profit factor={pf_text}; total return={float(metrics['total_return_pct']):.2f}%; "
+            f"{symbol} ({metrics.get('start_date')} to {metrics.get('end_date')}, {metrics.get('bar_count')} bars): "
+            f"trades={metrics['trade_count']}; win rate={float(metrics['win_rate_pct']):.1f}%; "
+            f"profit factor={pf_text}; strategy return={float(metrics['total_return_pct']):.2f}%; "
+            f"20% buy-and-hold benchmark={float(metrics['benchmark_return_pct']):.2f}%; "
             f"max drawdown={float(metrics['max_drawdown_pct']):.2f}%; "
             f"average trade={float(metrics['average_trade_pct']):.2f}%."
         )
     lines.append("Backtest results are historical and in-sample; they do not establish future profitability.")
+    lines.append("If a symbol shows DATA_QUALITY_WARNING, do not interpret its backtest until the price series is reviewed.")
     lines.append("")
 
     lines.append("3) NEWS & EVENT RISK (last 24 hours)")
