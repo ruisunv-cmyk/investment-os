@@ -19,24 +19,24 @@ class PortfolioSpecificationTests(unittest.TestCase):
             "PRE_MARKET", {}, {}, [], [], [], [], 1000.0
         )
         self.assertIn("RR.L", report)
-        self.assertIn("London Stock Exchange data is not connected", report)
-        self.assertIn("quantities and cost bases have not been supplied", report)
-        self.assertIn("ECONOMIC CALENDAR", report)
+        self.assertIn("伦敦证券交易所数据源尚未接通", report)
+        self.assertIn("尚未提供持股数量和成本基础", report)
+        self.assertIn("今日经济日历", report)
 
     def test_pre_and_post_editions_have_distinct_purpose(self):
         pre = render_intelligence_report("PRE_MARKET", {}, {}, [], [], [], [], 1000.0)
         post = render_intelligence_report("POST_MARKET", {}, {}, [], [], [], [], 1000.0)
-        self.assertIn("PRE-MARKET INTELLIGENCE", pre)
-        self.assertIn("POST-MARKET INTELLIGENCE", post)
-        self.assertIn("DAILY FINANCIAL EDUCATION", post)
-        self.assertIn("NEXT SESSION OUTLOOK", post)
+        self.assertIn("美股盘前全球投资情报", pre)
+        self.assertIn("美股盘后全球投资研究报告", post)
+        self.assertIn("今日投资知识", post)
+        self.assertIn("下一交易日情景分析", post)
 
     def test_html_email_contains_premium_header_and_source_links(self):
         plain = "PERSONAL INVESTMENT INTELLIGENCE\nPRE-MARKET INTELLIGENCE | 22 Dec 2026\nGenerated time\nGLOBAL MARKETS. YOUR PORTFOLIO. BETTER DECISIONS.\n\nGLOBAL NEWS\n[HIGH] China | Macro\nHEADLINE: Example\nREAD SOURCE: https://example.com/news"
         html = render_html_report(plain, "PRE_MARKET")
         self.assertIn("PERSONAL INVESTMENT INTELLIGENCE", html)
         self.assertIn('href="https://example.com/news"', html)
-        self.assertIn("PRE-MARKET INTELLIGENCE", html)
+        self.assertIn("美股盘前全球投资情报", html)
 
 
 class ScheduleWindowTests(unittest.TestCase):
