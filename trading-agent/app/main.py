@@ -200,7 +200,13 @@ def main() -> None:
         idempotency_key=idempotency_key,
     )
     recovery_marker = "[RECOVERY] " if recovery_email_mode else ""
-    print(f"{recovery_marker}{test_marker}{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
+    if response.get("deduplicated"):
+        print(
+            f"{recovery_marker}{test_marker}[DEDUPLICATED] {label} report was already accepted under this idempotency key; "
+            "no second email was sent."
+        )
+    else:
+        print(f"{recovery_marker}{test_marker}{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
     print(f"Idempotency key: {idempotency_key}")
 
 
