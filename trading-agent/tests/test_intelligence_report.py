@@ -19,7 +19,7 @@ class PortfolioSpecificationTests(unittest.TestCase):
             "PRE_MARKET", {}, {}, [], [], [], [], 1000.0
         )
         self.assertIn("RR.L", report)
-        self.assertIn("not yet connected", report)
+        self.assertIn("London Stock Exchange data is not connected", report)
         self.assertIn("quantities and cost bases have not been supplied", report)
         self.assertIn("ECONOMIC CALENDAR", report)
 
