@@ -29,9 +29,13 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     ema20 = float(ema(close, 20).iloc[-1])
     ema50 = float(ema(close, 50).iloc[-1])
     last = float(close.iloc[-1])
-    atr_now = float(atr(frame).iloc[-1])
+    previous_close = float(close.iloc[-2])
+    last_open = float(frame["open"].iloc[-1])
     last_high = float(frame["high"].iloc[-1])
+    last_low = float(frame["low"].iloc[-1])
+    atr_now = float(atr(frame).iloc[-1])
     histogram = float(macd_hist.iloc[-1])
+    session_change_pct = ((last / previous_close) - 1.0) * 100.0 if previous_close else 0.0
 
     near_ema20 = abs(last / ema20 - 1.0) <= 0.0025 if ema20 > 0 else False
     near_ema50 = abs(last / ema50 - 1.0) <= 0.0025 if ema50 > 0 else False
@@ -82,6 +86,11 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
         "symbol": symbol,
         "signal": signal,
         "price": last,
+        "previous_close": previous_close,
+        "session_change_pct": session_change_pct,
+        "session_open": last_open,
+        "session_high": last_high,
+        "session_low": last_low,
         "last_high": last_high,
         "ema20": ema20,
         "ema50": ema50,
