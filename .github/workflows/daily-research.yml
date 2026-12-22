@@ -3,8 +3,9 @@ name: Daily US Trading Research
 on:
   workflow_dispatch:
   schedule:
-    # Weekdays at 13:15 UTC; adjust for seasonal market-hours changes.
+    # 13:15 Zurich time on weekdays (DST-aware).
     - cron: "15 13 * * 1-5"
+      timezone: "Europe/Zurich"
 
 permissions:
   contents: read
