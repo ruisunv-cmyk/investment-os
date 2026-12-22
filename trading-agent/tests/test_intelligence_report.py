@@ -20,7 +20,7 @@ class PortfolioSpecificationTests(unittest.TestCase):
         )
         self.assertIn("RR.L", report)
         self.assertIn("not yet connected", report)
-        self.assertIn("share quantity and cost bases have not been supplied", report)
+        self.assertIn("quantities and cost bases have not been supplied", report)
         self.assertIn("ECONOMIC CALENDAR", report)
 
     def test_pre_and_post_editions_have_distinct_purpose(self):

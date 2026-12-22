@@ -127,9 +127,14 @@ def _holding_lines(
         name = holding["company"]
         metrics = _bar_metrics(bars.get(symbol))
         lines.append(f"{symbol} | {name} | {holding['market']} | {holding['sector']}")
-        if not holding["data_available_via_alpaca"] or metrics is None:
-            lines.append("PRICE / VOLUME: Not available from the currently connected US IEX data feed.")
-            lines.append("ASSESSMENT: NO ACTION / INSUFFICIENT DATA. London market data is not yet connected for RR.L.")
+        if not holding["data_available_via_alpaca"]:
+            lines.append("PRICE / VOLUME: London Stock Exchange data is not connected; no RR.L price or return is reported.")
+            lines.append("ASSESSMENT: NO ACTION / INSUFFICIENT DATA until a verified LSE data feed is connected.")
+            lines.append("")
+            continue
+        if metrics is None:
+            lines.append("PRICE / VOLUME: No daily bar was returned for this symbol by the connected US IEX feed.")
+            lines.append("ASSESSMENT: NO ACTION / INSUFFICIENT DATA; no price or return is inferred.")
             lines.append("")
             continue
 
