@@ -43,7 +43,18 @@ def run_backtest(
     if starting_cash <= 0 or not 0 < risk_fraction <= 0.05 or not 0 < max_position_fraction <= 1:
         raise ValueError("Invalid backtest capital or risk parameters.")
 
+    # A very large one-day price discontinuity can indicate an unadjusted split,
+    # bad bar, or extraordinary event. Do not publish misleading performance.
     close = data["close"]
+    largest_daily_move = float(close.pct_change().abs().max())
+    if math.isfinite(largest_daily_move) and largest_daily_move >= 0.50:
+        return {
+            "status": "DATA_QUALITY_WARNING",
+            "trade_count": 0,
+            "note": "A close-to-close move of at least 50% was detected. Verify corporate-action adjustment and source bars before interpreting this backtest.",
+            "largest_daily_move_pct": largest_daily_move * 100.0,
+        }
+
     ema20 = ema(close, 20)
     ema50 = ema(close, 50)
     macd_line, macd_signal, _ = macd(close)
@@ -147,15 +158,28 @@ def run_backtest(
     else:
         max_drawdown_pct = 0.0
 
+    # Benchmark uses the same 20% starting notional allocation, held throughout.
+    benchmark_entry = float(data.iloc[0]["open"]) * (1.0 + slip)
+    benchmark_qty = int((starting_cash * max_position_fraction) // benchmark_entry) if benchmark_entry > 0 else 0
+    benchmark_exit = float(data.iloc[-1]["close"]) * (1.0 - slip)
+    benchmark_equity = starting_cash + benchmark_qty * (benchmark_exit - benchmark_entry)
+
+    first_date = str(data.iloc[0]["timestamp"].date()) if "timestamp" in data.columns else "index 0"
+    last_date = str(data.iloc[-1]["timestamp"].date()) if "timestamp" in data.columns else f"index {len(data) - 1}"
+
     return {
         "status": "OK",
         "trade_count": len(trades),
+        "bar_count": len(data),
+        "start_date": first_date,
+        "end_date": last_date,
         "win_rate_pct": (len(wins) / len(trades) * 100.0) if trades else 0.0,
         "profit_factor": round(profit_factor, 2) if isinstance(profit_factor, float) else profit_factor,
         "total_return_pct": ((cash / starting_cash) - 1.0) * 100.0,
+        "benchmark_return_pct": ((benchmark_equity / starting_cash) - 1.0) * 100.0,
         "max_drawdown_pct": max_drawdown_pct,
         "average_trade_pct": (sum(float(t["return_pct"]) for t in trades) / len(trades)) if trades else 0.0,
         "ending_equity": cash,
         "slippage_bps_per_side": slippage_bps,
-        "note": "Long-only; prior-close signal, next-open execution; stop is checked before target. IEX data, no dividends, taxes, or commissions.",
+        "note": "Long-only; prior-close signal, next-open execution; stop is checked before target. Same 20% starting-notional buy-and-hold benchmark. IEX bars; no dividends, taxes, or commissions in fills.",
     }
