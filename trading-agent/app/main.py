@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import base64
+import gzip
+from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -81,15 +84,47 @@ def _combine_news(
 
 def main() -> None:
     settings = Settings.from_env()
-    settings.validate_market_data()
 
     event_name = os.getenv("GITHUB_EVENT_NAME", "")
     test_email_mode = (
         event_name == "push" and os.getenv("TEST_EMAIL_MODE", "").lower() == "true"
     )
-    # Scheduled market runs are the normal path. A single explicitly tagged commit
-    # may generate one clearly labelled test email; ordinary pushes/manual runs cannot.
-    if event_name != "schedule" and not test_email_mode:
+    # A one-time visual test sends the exact Chinese two-template proof only.
+    # It does not query market data, claim a market close, or change the live report path.
+    if test_email_mode:
+        if not all((settings.resend_api_key, settings.email_to, settings.email_from)):
+            raise RuntimeError("Email configuration is incomplete for the one-time visual test.")
+        encoded_path = Path(__file__).resolve().parents[1] / "email-templates" / "chinese-visual-preview.html.gz.b64"
+        html_body = gzip.decompress(base64.b64decode(encoded_path.read_text(encoding="utf-8"))).decode("utf-8")
+        now = datetime.now(NEW_YORK)
+        body = (
+            "你好！\n\n"
+            "这是一封单次中文版邮件视觉测试。邮件中包含你确认的两套内容样稿："
+            "美股盘前全球投资情报，以及美股盘后全球投资研究报告。\n\n"
+            "所有“待接入 / 待计算 / 占位符”均为设计样稿，不代表当前真实行情。"
+            "本邮件不是今日盘前或盘后实际研究报告。\n\n"
+            "PERSONAL INVESTMENT INTELLIGENCE\n"
+            "全球市场 · 个人投资组合 · 投资决策\n"
+        )
+        subject = "【测试邮件】PERSONAL INVESTMENT INTELLIGENCE｜中文版双邮件视觉预览"
+        idempotency_key = f"investment-os:{now.strftime('%Y-%m-%d')}:chinese-visual-preview:test"
+        response = send_email(
+            api_key=settings.resend_api_key,
+            sender=settings.email_from,
+            recipient=settings.email_to,
+            subject=subject,
+            body=body,
+            html_body=html_body,
+            idempotency_key=idempotency_key,
+        )
+        print(f"Chinese visual preview test submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
+        print(f"Idempotency key: {idempotency_key}")
+        return
+
+    settings.validate_market_data()
+
+    # Scheduled market runs are the normal path. Ordinary pushes/manual runs cannot send.
+    if event_name != "schedule":
         print("Non-scheduled run: tests or manual verification only; no email will be sent.")
         return
 
