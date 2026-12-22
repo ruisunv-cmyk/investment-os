@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+import html as html_lib
+import re
 
 
 SYMBOL_NAMES = {
@@ -82,19 +84,33 @@ def render_report(
     news_error: str | None = None,
     daily_risk_budget_usd: float = 10.0,
     max_position_value_usd: float = 250.0,
+    report_mode: str = "POST_MARKET",
 ) -> str:
     backtests = backtests or {}
     news = news or []
     trade_plans = trade_plans or []
 
     generated = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Zurich"))
+    report_mode = report_mode.upper()
+    if report_mode not in {"PRE_MARKET", "POST_MARKET"}:
+        raise ValueError("report_mode must be PRE_MARKET or POST_MARKET.")
+    mode_label = "盘前简报（纽约 08:45，开盘前45分钟）" if report_mode == "PRE_MARKET" else "盘后简报（纽约 16:30，收盘后30分钟）"
     bullish_count = sum(item.get("signal") == "BULLISH_SETUP" for item in results)
     bearish_count = sum(item.get("signal") == "BEARISH_SETUP" for item in results)
     clear_count = bullish_count + bearish_count
 
     lines = [
-        "美国市场每日投资简报（新手版）",
+        f"美国市场每日投资简报｜{mode_label}",
         f"生成时间：{generated.strftime('%Y-%m-%d %H:%M')}（瑞士时间）",
+        "",
+        "【本期报告怎么看】",
+        (
+            "本邮件在美股开盘前生成。行情部分使用最近一个已完成交易日的日线数据，"
+            "不包含实时盘前报价、股指期货或盘前成交量；新闻窗口为最近18小时。"
+            if report_mode == "PRE_MARKET"
+            else "本邮件在美股常规交易时段结束后生成。行情部分使用最近一个已完成交易日的日线数据；"
+                 "新闻窗口为最近24小时。"
+        ),
         "",
         "【先看结论】",
     ]
@@ -134,7 +150,14 @@ def render_report(
         rsi_value = float(item["rsi"])
         atr_value = float(item["atr"])
         atr_pct = float(item.get("atr_pct", 0.0))
-        lines.append(f"  最新收盘价：USD {price:.2f}")
+        session_change = float(item.get("session_change_pct", 0.0))
+        change_word = "上涨" if session_change > 0 else "下跌" if session_change < 0 else "持平"
+        session_label = "上一交易日" if report_mode == "PRE_MARKET" else "最近完成的交易日"
+        lines.append(f"  {session_label}收盘价：USD {price:.2f}（较前一交易日{change_word} {abs(session_change):.2f}%）")
+        lines.append(
+            f"  当日开盘/最高/最低：USD {float(item.get('session_open', price)):.2f} / "
+            f"{float(item.get('session_high', price)):.2f} / {float(item.get('session_low', price)):.2f}"
+        )
         lines.append(f"  趋势：20日线 USD {ema20:.2f}；50日线 USD {ema50:.2f}。{_trend_text(str(item.get('trend_reading', '')))}")
         lines.append(f"  RSI：{_rsi_text(rsi_value, str(item.get('rsi_reading', '')))}")
         lines.append(f"  动能：{_macd_text(str(item.get('macd_reading', '')))}")
@@ -224,3 +247,128 @@ def render_report(
         "本报告为研究辅助信息，不是个性化投资建议。系统严格只提供分析，不会自动下单。",
     ])
     return "\n".join(lines)
+
+
+
+def render_html_report(report_text: str, report_mode: str = "POST_MARKET") -> str:
+    """Create a responsive, email-client-friendly HTML edition with a text fallback."""
+    lines = report_text.splitlines()
+    title = lines[0] if lines else "Investment OS — US Market Briefing"
+    timestamp = lines[1] if len(lines) > 1 else ""
+    mode = "PRE_MARKET" if report_mode.upper() == "PRE_MARKET" else "POST_MARKET"
+    badge = "盘前 · 开盘前45分钟" if mode == "PRE_MARKET" else "盘后 · 收盘后30分钟"
+
+    sections: list[tuple[str, list[str]]] = []
+    current_heading = "简报"
+    current_lines: list[str] = []
+    for line in lines[2:]:
+        if line.startswith("【") and line.endswith("】"):
+            sections.append((current_heading, current_lines))
+            current_heading = line[1:-1]
+            current_lines = []
+        else:
+            current_lines.append(line)
+    sections.append((current_heading, current_lines))
+
+    def linkify(value: str) -> str:
+        escaped = html_lib.escape(value)
+        pattern = r"(https?://[^\s<>]+)"
+        return re.sub(
+            pattern,
+            lambda match: (
+                '<a href="' + html_lib.escape(match.group(1), quote=True)
+                + '" style="color:#2563eb;text-decoration:underline;">'
+                + match.group(1) + "</a>"
+            ),
+            escaped,
+        )
+
+    blocks: list[str] = []
+    ticker_pattern = re.compile(r"^([A-Z]{1,6})（(.+?)）— (.+)$")
+    for heading, section_lines in sections:
+        if not section_lines and not heading:
+            continue
+        blocks.append(
+            '<tr><td style="padding:22px 24px 8px 24px;">'
+            '<div style="font-size:17px;font-weight:700;color:#10223d;border-bottom:2px solid #e8edf5;padding-bottom:9px;">'
+            + html_lib.escape(heading)
+            + "</div></td></tr>"
+        )
+        rendered: list[str] = []
+        for line in section_lines:
+            if not line.strip():
+                continue
+            match = ticker_pattern.match(line)
+            if match:
+                symbol, name, status = match.groups()
+                if "偏多" in status:
+                    color, bg = "#166534", "#dcfce7"
+                elif "偏空" in status:
+                    color, bg = "#991b1b", "#fee2e2"
+                elif "警告" in status:
+                    color, bg = "#92400e", "#fef3c7"
+                else:
+                    color, bg = "#475569", "#f1f5f9"
+                rendered.append(
+                    '<tr><td style="padding:12px 24px 3px 24px;">'
+                    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+                    'style="border:1px solid #e5eaf2;border-radius:10px;background:#ffffff;">'
+                    '<tr><td style="padding:12px 14px;">'
+                    '<span style="font-size:15px;font-weight:700;color:#10223d;">'
+                    + html_lib.escape(symbol + " · " + name)
+                    + '</span><span style="float:right;padding:4px 8px;border-radius:20px;background:'
+                    + bg + ";color:" + color + ';font-size:12px;font-weight:700;">'
+                    + html_lib.escape(status)
+                    + "</span></td></tr></table></td></tr>"
+                )
+                continue
+            if "｜" in line and ("高风险" in line or "值得留意" in line or "未命中" in line):
+                bg = "#fff1f2" if "高风险" in line else "#f8fafc"
+                rendered.append(
+                    '<tr><td style="padding:5px 24px;"><div style="padding:10px 12px;background:'
+                    + bg + ';border-radius:8px;font-size:13px;line-height:1.6;color:#243247;">'
+                    + linkify(line) + "</div></td></tr>"
+                )
+                continue
+            if "没有任何标的同时满足" in line or "没有标的通过全部" in line:
+                rendered.append(
+                    '<tr><td style="padding:7px 24px;"><div style="padding:13px 15px;background:#fff7ed;'
+                    'border-left:4px solid #f59e0b;border-radius:7px;color:#7c2d12;font-weight:600;">'
+                    + linkify(line) + "</div></td></tr>"
+                )
+                continue
+            indent = line.startswith("  ")
+            style = (
+                "padding:3px 24px 3px 38px;font-size:13px;color:#475569;line-height:1.65;"
+                if indent
+                else "padding:4px 24px;font-size:14px;color:#243247;line-height:1.7;"
+            )
+            rendered.append(
+                '<tr><td style="' + style + '">' + linkify(line.strip()) + "</td></tr>"
+            )
+        blocks.extend(rendered)
+
+    return (
+        '<!doctype html><html><body style="margin:0;padding:0;background:#f1f5f9;'
+        'font-family:Arial,Helvetica,sans-serif;color:#243247;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;">'
+        '<tr><td align="center" style="padding:24px 10px;">'
+        '<table role="presentation" width="680" cellpadding="0" cellspacing="0" '
+        'style="width:100%;max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;">'
+        '<tr><td style="padding:25px 26px;background:#10223d;color:#ffffff;">'
+        '<div style="font-size:11px;letter-spacing:1.8px;color:#b8c7dd;font-weight:700;">INVESTMENT OS · US EQUITIES</div>'
+        '<h1 style="margin:12px 0 8px 0;font-size:23px;line-height:1.35;color:#ffffff;">'
+        + html_lib.escape(title)
+        + '</h1><div style="font-size:13px;color:#d4deeb;">'
+        + html_lib.escape(timestamp)
+        + '</div><div style="display:inline-block;margin-top:14px;padding:6px 11px;border-radius:20px;'
+        'background:#dbeafe;color:#1d4ed8;font-size:12px;font-weight:700;">'
+        + html_lib.escape(badge)
+        + '</div></td></tr>'
+        + "".join(blocks)
+        + '<tr><td style="padding:22px 24px;background:#f8fafc;border-top:1px solid #e5eaf2;'
+        'font-size:12px;line-height:1.6;color:#64748b;">'
+        'Advisory only · 不会自动下单。新闻关键词分类和历史回测仅供研究，不保证未来结果。'
+        '<br>如邮件客户端无法完整显示，请阅读同一封邮件的纯文字版本。'
+        '</td></tr></table></td></tr></table></body></html>'
+    )
