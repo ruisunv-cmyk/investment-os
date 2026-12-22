@@ -27,6 +27,12 @@ class SignalInterpretationTests(unittest.TestCase):
         self.assertEqual(result["trend_reading"], "AROUND_AVERAGES")
         self.assertEqual(result["signal"], "NO_CLEAR_SETUP")
 
+    def test_tiny_downtrend_near_both_averages_is_not_bearish_signal(self):
+        prices = [100.0 - i * 0.001 for i in range(100)]
+        result = analyze("TINY-DOWN", self.make_frame(prices))
+        self.assertEqual(result["trend_reading"], "AROUND_AVERAGES")
+        self.assertEqual(result["signal"], "NO_CLEAR_SETUP")
+
     def test_chinese_report_explains_no_setup(self):
         item = {
             "symbol": "SPY", "signal": "NO_CLEAR_SETUP", "price": 100.0,
