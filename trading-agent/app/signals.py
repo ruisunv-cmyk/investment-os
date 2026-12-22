@@ -33,6 +33,8 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     last_high = float(frame["high"].iloc[-1])
     histogram = float(macd_hist.iloc[-1])
 
+    near_ema20 = abs(last / ema20 - 1.0) <= 0.0025 if ema20 > 0 else False
+    near_ema50 = abs(last / ema50 - 1.0) <= 0.0025 if ema50 > 0 else False
     neutral_band = near_ema20 and near_ema50
     bullish = (
         not neutral_band
@@ -48,8 +50,6 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     )
     signal = "BULLISH_SETUP" if bullish else "BEARISH_SETUP" if bearish else "NO_CLEAR_SETUP"
 
-    near_ema20 = abs(last / ema20 - 1.0) <= 0.0025 if ema20 > 0 else False
-    near_ema50 = abs(last / ema50 - 1.0) <= 0.0025 if ema50 > 0 else False
     if near_ema20 and near_ema50:
         trend_reading = "AROUND_AVERAGES"
     elif last > ema20 and last > ema50:
