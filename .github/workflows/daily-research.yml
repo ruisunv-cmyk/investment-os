@@ -1,6 +1,10 @@
 name: Daily US Trading Research
 
 on:
+  push:
+    paths:
+      - "trading-agent/**"
+      - ".github/workflows/daily-research.yml"
   workflow_dispatch:
   schedule:
     # 13:15 Zurich time on weekdays (DST-aware).
@@ -30,7 +34,23 @@ jobs:
       - name: Run tests
         working-directory: trading-agent
         run: python -m unittest discover -s tests -v
-      - name: Generate daily research
+      - name: Check credentials
+        id: credentials
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: |
+          if [ -n "$ALPACA_API_KEY_ID" ] && [ -n "$ALPACA_API_SECRET_KEY" ] && [ -n "$RESEND_API_KEY" ] && [ -n "$EMAIL_TO" ] && [ -n "$EMAIL_FROM" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Secrets are not fully configured; tests passed and live research was skipped."
+          fi
+      - name: Generate daily research and send email
+        if: steps.credentials.outputs.ready == 'true'
         working-directory: trading-agent
         env:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
