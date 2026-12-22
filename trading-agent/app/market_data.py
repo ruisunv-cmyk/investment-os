@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-from alpaca.data.enums import DataFeed
+from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
@@ -23,6 +23,7 @@ def get_daily_bars(
         start=end - timedelta(days=lookback_days),
         end=end,
         feed=DataFeed.IEX,
+        adjustment=Adjustment.ALL,
     )
     bars = client.get_stock_bars(request).df
     output: dict[str, pd.DataFrame] = {}
