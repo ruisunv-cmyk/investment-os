@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+
 import pandas as pd
+from alpaca.data.enums import DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
@@ -9,10 +11,13 @@ from alpaca.data.timeframe import TimeFrame
 
 def get_daily_bars(api_key: str, secret: str, symbols: tuple[str, ...]) -> dict[str, pd.DataFrame]:
     client = StockHistoricalDataClient(api_key, secret)
+    end = datetime.now(timezone.utc)
     request = StockBarsRequest(
-        symbol_or_symbols=list(symbols), timeframe=TimeFrame.Day,
-        start=datetime.now(timezone.utc) - timedelta(days=180),
-        end=datetime.now(timezone.utc), feed="iex",
+        symbol_or_symbols=list(symbols),
+        timeframe=TimeFrame.Day,
+        start=end - timedelta(days=180),
+        end=end,
+        feed=DataFeed.IEX,
     )
     bars = client.get_stock_bars(request).df
     output: dict[str, pd.DataFrame] = {}
