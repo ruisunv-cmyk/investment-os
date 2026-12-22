@@ -7,14 +7,25 @@ on:
       - ".github/workflows/daily-research.yml"
   workflow_dispatch:
   schedule:
-    # 90 minutes before the regular NYSE open (09:30 ET).
-    - cron: "0 8 * * 1-5"
+    # Pre-market: primary attempt and two 10-minute fallbacks (65–85 minutes before open).
+    # These are deliberately off the top of the hour to reduce GitHub schedule congestion.
+    - cron: "5 8 * * 1-5"
       timezone: "America/New_York"
-    # 45 minutes after a 13:00 ET early close.
+    - cron: "15 8 * * 1-5"
+      timezone: "America/New_York"
+    - cron: "25 8 * * 1-5"
+      timezone: "America/New_York"
+    # Early close: primary attempt and one fallback, 45 and 55 minutes after 13:00 ET.
     - cron: "45 13 * * 1-5"
       timezone: "America/New_York"
-    # 30 minutes after a regular 16:00 ET close.
-    - cron: "30 16 * * 1-5"
+    - cron: "55 13 * * 1-5"
+      timezone: "America/New_York"
+    # Regular close: primary attempt and two 10-minute fallbacks, 35–55 minutes after 16:00 ET.
+    - cron: "35 16 * * 1-5"
+      timezone: "America/New_York"
+    - cron: "45 16 * * 1-5"
+      timezone: "America/New_York"
+    - cron: "55 16 * * 1-5"
       timezone: "America/New_York"
 
 permissions:
@@ -68,6 +79,6 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          REPORT_MODE: ${{ github.event.schedule == '0 8 * * 1-5' && 'PRE_MARKET' || 'POST_MARKET' }}
+          REPORT_MODE: ${{ (github.event.schedule == '5 8 * * 1-5' || github.event.schedule == '15 8 * * 1-5' || github.event.schedule == '25 8 * * 1-5') && 'PRE_MARKET' || 'POST_MARKET' }}
           TRADING_CAPITAL_CHF: "1000"
         run: python -m app.main
