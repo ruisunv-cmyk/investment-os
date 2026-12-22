@@ -9,13 +9,18 @@ from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
 
-def get_daily_bars(api_key: str, secret: str, symbols: tuple[str, ...]) -> dict[str, pd.DataFrame]:
+def get_daily_bars(
+    api_key: str,
+    secret: str,
+    symbols: tuple[str, ...],
+    lookback_days: int = 1095,
+) -> dict[str, pd.DataFrame]:
     client = StockHistoricalDataClient(api_key, secret)
     end = datetime.now(timezone.utc)
     request = StockBarsRequest(
         symbol_or_symbols=list(symbols),
         timeframe=TimeFrame.Day,
-        start=end - timedelta(days=180),
+        start=end - timedelta(days=lookback_days),
         end=end,
         feed=DataFeed.IEX,
     )
