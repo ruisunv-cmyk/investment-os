@@ -219,7 +219,7 @@ def render_premium_email(report_text: str, report_mode: str = "POST_MARKET") -> 
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="mail-pad" style="padding:34px 42px 29px;">'
         '<div style="font-size:9px;font-weight:800;letter-spacing:2.3px;color:#C8D2DF;">' + html.escape(title) + '</div>'
         '<div class="mail-title" style="font-family:Georgia,Times New Roman,Noto Serif SC,Songti SC,serif;font-size:32px;line-height:1.25;font-weight:600;color:#FFFFFF;margin:17px 0 6px;">' + html.escape(subtitle) + '</div>'
-        '<div style="font-size:10px;font-weight:800;letter-spacing:1.8px;color:#C5D2E2;">' + html.escape("PRE-MARKET INTELLIGENCE" if mode == "PRE_MARKET" else "POST-MARKET INTELLIGENCE") + '</div>'
+        '<div style="font-size:10px;font-weight:800;letter-spacing:1.8px;color:#C5D2E2;">' + html.escape("盘前研究简报" if mode == "PRE_MARKET" else "盘后研究报告") + '</div>'
         '<div style="font-size:11px;color:#AEBBD0;margin-top:17px;">' + html.escape(timestamp) + '</div>'
         '<div style="font-family:Georgia,Times New Roman,Noto Serif SC,Songti SC,serif;font-size:13px;color:#E4E9EF;margin-top:15px;">' + html.escape(tagline) + '</div>'
         '<div style="font-size:10px;color:#B5C2D1;margin-top:6px;">全球投资研究 · Advisory Only</div>'
@@ -270,6 +270,8 @@ def render_premium_email(report_text: str, report_mode: str = "POST_MARKET") -> 
             continue
 
         if re.match(r"^(HSAI|RR\.L|TME|BBAI|RXRX|NIO) \| ", line):
+            if in_holding:
+                parts.append("</td></tr></table>")
             in_holding = True
             in_news = False
             parts.append(

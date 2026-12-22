@@ -416,4 +416,4 @@ def render_report(
 
 def render_html_report(report_text: str, report_mode: str = "POST_MARKET") -> str:
     """Render the localized report in the responsive Luxe email design."""
-    return render_premium_email(report_text, report_mode)
+    return render_premium_email(localize_report_text(report_text), report_mode)
