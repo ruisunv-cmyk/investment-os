@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pandas import DataFrame
 
 from .backtesting import run_backtest
 from .config import Settings
 from .emailer import send_email
 from .market_data import get_daily_bars
+from .market_calendar import is_nyse_trading_day
 from .news import fetch_latest_news
 from .report import render_html_report, render_report
 from .signals import analyze
@@ -20,6 +23,11 @@ def main() -> None:
     report_mode = os.getenv("REPORT_MODE", "POST_MARKET").upper()
     if report_mode not in {"PRE_MARKET", "POST_MARKET"}:
         raise ValueError("REPORT_MODE must be PRE_MARKET or POST_MARKET.")
+
+    market_date = datetime.now(ZoneInfo("America/New_York")).date()
+    if not is_nyse_trading_day(market_date):
+        print(f"{market_date}: NYSE is closed today; briefing email skipped.")
+        return
 
     bars = get_daily_bars(
         settings.alpaca_key,
