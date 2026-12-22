@@ -45,7 +45,11 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     )
     signal = "BULLISH_SETUP" if bullish else "BEARISH_SETUP" if bearish else "NO_CLEAR_SETUP"
 
-    if last > ema20 and last > ema50:
+    near_ema20 = abs(last / ema20 - 1.0) <= 0.0025 if ema20 > 0 else False
+    near_ema50 = abs(last / ema50 - 1.0) <= 0.0025 if ema50 > 0 else False
+    if near_ema20 and near_ema50:
+        trend_reading = "AROUND_AVERAGES"
+    elif last > ema20 and last > ema50:
         trend_reading = "ABOVE_BOTH"
     elif last < ema20 and last < ema50:
         trend_reading = "BELOW_BOTH"
