@@ -259,16 +259,20 @@ def render_html_report(report_text: str, report_mode: str = "POST_MARKET") -> st
     badge = "盘前 · 开盘前45分钟" if mode == "PRE_MARKET" else "盘后 · 收盘后30分钟"
 
     sections: list[tuple[str, list[str]]] = []
-    current_heading = "简报"
+    current_heading: str | None = None
     current_lines: list[str] = []
     for line in lines[2:]:
         if line.startswith("【") and line.endswith("】"):
-            sections.append((current_heading, current_lines))
+            if current_heading is not None:
+                sections.append((current_heading, current_lines))
             current_heading = line[1:-1]
             current_lines = []
         else:
             current_lines.append(line)
-    sections.append((current_heading, current_lines))
+    if current_heading is not None:
+        sections.append((current_heading, current_lines))
+    elif current_lines:
+        sections.append(("简报", current_lines))
 
     def linkify(value: str) -> str:
         escaped = html_lib.escape(value)
