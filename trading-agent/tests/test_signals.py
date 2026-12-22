@@ -22,6 +22,11 @@ class SignalInterpretationTests(unittest.TestCase):
         self.assertIn("macd_reading", result)
         self.assertIn("atr_pct", result)
 
+    def test_flat_price_is_classified_as_around_averages(self):
+        result = analyze("FLAT", self.make_frame([100.0] * 100))
+        self.assertEqual(result["trend_reading"], "AROUND_AVERAGES")
+        self.assertEqual(result["signal"], "NO_CLEAR_SETUP")
+
     def test_chinese_report_explains_no_setup(self):
         item = {
             "symbol": "SPY", "signal": "NO_CLEAR_SETUP", "price": 100.0,
