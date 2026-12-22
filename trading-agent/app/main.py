@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .config import Settings
@@ -33,7 +33,6 @@ def _enrich_company_news(items: list[dict[str, object]]) -> list[dict[str, objec
         symbols = [str(s).upper() for s in item.get("symbols", [])]
         headline = str(item.get("headline", ""))
         summary = str(item.get("summary", "") or "")
-        primary = symbols[0] if symbols else "company"
         enriched.append({
             **item,
             "importance": _importance_from_company_news(item),
@@ -75,10 +74,8 @@ def _combine_news(
         seen.add(key)
         unique.append(item)
     priority = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
-    unique.sort(key=lambda item: (
-        priority.get(str(item.get("importance", "MEDIUM")), 2),
-        str(item.get("created_at", "")),
-    ))
+    unique.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    unique.sort(key=lambda item: priority.get(str(item.get("importance", "MEDIUM")), 2))
     return unique[:10]
 
 
@@ -86,17 +83,22 @@ def main() -> None:
     settings = Settings.from_env()
     settings.validate_market_data()
 
-    # Scheduled events are the only events permitted to deliver email.
-    # Pushes, tests and manual workflow dispatches never generate email.
-    if os.getenv("GITHUB_EVENT_NAME", "") != "schedule":
+    event_name = os.getenv("GITHUB_EVENT_NAME", "")
+    test_email_mode = (
+        event_name == "push" and os.getenv("TEST_EMAIL_MODE", "").lower() == "true"
+    )
+    # Scheduled market runs are the normal path. A single explicitly tagged commit
+    # may generate one clearly labelled test email; ordinary pushes/manual runs cannot.
+    if event_name != "schedule" and not test_email_mode:
         print("Non-scheduled run: tests or manual verification only; no email will be sent.")
         return
 
     report_mode = os.getenv("REPORT_MODE", "POST_MARKET").upper()
-    allowed, reason = is_in_scheduled_report_window(report_mode)
-    if not allowed:
-        print(f"Report skipped: {reason}")
-        return
+    if not test_email_mode:
+        allowed, reason = is_in_scheduled_report_window(report_mode)
+        if not allowed:
+            print(f"Report skipped: {reason}")
+            return
 
     market_now = datetime.now(NEW_YORK)
     report_date = market_now.strftime("%Y-%m-%d")
@@ -108,11 +110,10 @@ def main() -> None:
         lookback_days=1095,
     )
 
-    quote_symbols = tuple(settings.watchlist)
     quotes: dict[str, dict[str, object]] = {}
     quote_error: str | None = None
     try:
-        quotes = get_latest_quotes(settings.alpaca_key, settings.alpaca_secret, quote_symbols)
+        quotes = get_latest_quotes(settings.alpaca_key, settings.alpaca_secret, settings.watchlist)
     except Exception as exc:
         quote_error = type(exc).__name__
 
@@ -121,7 +122,6 @@ def main() -> None:
         for symbol in settings.watchlist
         if symbol in bars
     ]
-    # Ensure every tracked holding is represented, including unavailable overseas names.
     present = {str(item.get("symbol")) for item in analyses_list}
     for symbol in settings.watchlist:
         if symbol not in present:
@@ -155,7 +155,6 @@ def main() -> None:
         news_errors.append(f"Alpaca News ({type(exc).__name__})")
 
     news = _combine_news(global_items, company_items)
-
     opportunity_results = [
         item for item in analyses_list
         if str(item.get("symbol")) in OPPORTUNITY_UNIVERSE
@@ -181,8 +180,10 @@ def main() -> None:
     html_report = render_html_report(report, report_mode=report_mode)
 
     label = "PRE-MARKET" if report_mode == "PRE_MARKET" else "POST-MARKET"
-    subject = f"[{label}] Global Investment Intelligence | {market_now.strftime('%d %b %Y')}"
-    idempotency_key = f"investment-os:{report_date}:{report_mode.lower()}"
+    test_marker = "[TEST] " if test_email_mode else ""
+    subject = f"{test_marker}[{label}] Global Investment Intelligence | {market_now.strftime('%d %b %Y')}"
+    run_kind = "test" if test_email_mode else "scheduled"
+    idempotency_key = f"investment-os:{report_date}:{report_mode.lower()}:{run_kind}"
 
     response = send_email(
         api_key=settings.resend_api_key,
@@ -193,8 +194,7 @@ def main() -> None:
         html_body=html_report,
         idempotency_key=idempotency_key,
     )
-    # No extra alert email is sent on errors; the Actions run contains diagnostics.
-    print(f"{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
+    print(f"{test_marker}{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
     print(f"Idempotency key: {idempotency_key}")
 
 
