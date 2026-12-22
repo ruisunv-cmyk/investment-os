@@ -101,7 +101,7 @@ _PREFIX_TRANSLATIONS = (
     ("target reference", "目标参考价"),
     ("reward/risk", "风险收益比"),
     ("Confidence:", "置信度："),
-}
+)
 
 def localize_report_text(report_text: str) -> str:
     lines = report_text.splitlines()
