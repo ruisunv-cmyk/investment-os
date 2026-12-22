@@ -1,4 +1,4 @@
-name: Daily US Trading Research
+name: US Market Briefing (Pre-Market & Post-Market)
 
 on:
   push:
@@ -7,9 +7,12 @@ on:
       - ".github/workflows/daily-research.yml"
   workflow_dispatch:
   schedule:
-    # 13:15 Zurich time on weekdays (DST-aware).
-    - cron: "15 13 * * 1-5"
-      timezone: "Europe/Zurich"
+    # 45 minutes before the US regular session opens.
+    - cron: "45 8 * * 1-5"
+      timezone: "America/New_York"
+    # 30 minutes after the US regular session closes.
+    - cron: "30 16 * * 1-5"
+      timezone: "America/New_York"
 
 permissions:
   contents: read
@@ -21,7 +24,7 @@ concurrency:
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,8 +52,10 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Secrets are not fully configured; tests passed and live research was skipped."
           fi
-      - name: Generate daily research and send email
-        if: steps.credentials.outputs.ready == 'true'
+      - name: Generate briefing and send email
+        # Repository code changes run tests only. Emails are sent only for the two
+        # scheduled sessions or an intentional manual dispatch.
+        if: steps.credentials.outputs.ready == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         working-directory: trading-agent
         env:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
@@ -61,4 +66,5 @@ jobs:
           WATCHLIST: SPY,QQQ,AAPL,MSFT,NVDA
           RISK_BUDGET_USD: "10"
           MAX_POSITION_VALUE_USD: "250"
+          REPORT_MODE: ${{ github.event.schedule == '45 8 * * 1-5' && 'PRE_MARKET' || 'POST_MARKET' }}
         run: python -m app.main
