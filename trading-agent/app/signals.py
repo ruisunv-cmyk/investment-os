@@ -33,13 +33,16 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
     last_high = float(frame["high"].iloc[-1])
     histogram = float(macd_hist.iloc[-1])
 
+    neutral_band = near_ema20 and near_ema50
     bullish = (
-        last > ema20 > ema50
+        not neutral_band
+        and last > ema20 > ema50
         and macd_line.iloc[-1] > macd_signal.iloc[-1]
         and 45 <= rsi_now <= 70
     )
     bearish = (
-        last < ema20 < ema50
+        not neutral_band
+        and last < ema20 < ema50
         and macd_line.iloc[-1] < macd_signal.iloc[-1]
         and rsi_now < 55
     )
