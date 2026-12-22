@@ -13,13 +13,12 @@ def run_backtest(
     max_position_fraction: float = 0.20,
     slippage_bps: float = 5.0,
 ) -> dict[str, object]:
-    """Backtest a long-only EMA/MACD/RSI setup using next-session execution.
+    """Backtest a long-only EMA/MACD/RSI setup with next-session execution.
 
-    A signal is determined only from the prior completed session. Entries and
-    signal exits are filled at the next session open. ATR stops and targets are
-    checked against daily OHLC; if both are touched in one session, the stop is
-    assumed to have filled first. A small adverse slippage assumption is applied
-    to entries and exits. Dividends, taxes, and commissions are not modelled.
+    Signals use only the prior completed session. Entries and signal exits use
+    the next open. If both stop and target are touched in one daily bar, stop
+    fills first. Adverse slippage applies on entries and exits. Dividends,
+    commissions, and taxes are excluded from the P&L calculation.
     """
     required = {"open", "high", "low", "close"}
     if frame.empty or not required.issubset(set(frame.columns)):
@@ -43,8 +42,6 @@ def run_backtest(
     if starting_cash <= 0 or not 0 < risk_fraction <= 0.05 or not 0 < max_position_fraction <= 1:
         raise ValueError("Invalid backtest capital or risk parameters.")
 
-    # A very large one-day price discontinuity can indicate an unadjusted split,
-    # bad bar, or extraordinary event. Do not publish misleading performance.
     close = data["close"]
     largest_daily_move = float(close.pct_change().abs().max())
     if math.isfinite(largest_daily_move) and largest_daily_move >= 0.50:
@@ -60,10 +57,10 @@ def run_backtest(
     macd_line, macd_signal, _ = macd(close)
     rsi_values = rsi(close)
     atr_values = atr(data)
-
     bullish = (close > ema20) & (ema20 > ema50) & (macd_line > macd_signal) & rsi_values.between(45, 70)
     bearish = (close < ema20) & (ema20 < ema50) & (macd_line < macd_signal) & (rsi_values < 55)
 
+    warmup = 50
     cash = float(starting_cash)
     slip = slippage_bps / 10_000.0
     position: dict[str, float | int] | None = None
@@ -84,7 +81,7 @@ def run_backtest(
         })
         position = None
 
-    for i in range(50, len(data)):
+    for i in range(warmup, len(data)):
         row = data.iloc[i]
         prior_bull = bool(bullish.iloc[i - 1])
         prior_bear = bool(bearish.iloc[i - 1])
@@ -120,16 +117,13 @@ def run_backtest(
                 entry = open_price * (1.0 + slip)
                 stop = entry - atr_prior
                 target = entry + 2.0 * atr_prior
-                risk_per_share = entry - stop
                 risk_budget = cash * risk_fraction
                 notional_limit = cash * max_position_fraction
-                qty_by_risk = int(risk_budget // risk_per_share)
+                qty_by_risk = int(risk_budget // atr_prior)
                 qty_by_notional = int(notional_limit // entry)
                 qty = max(0, min(qty_by_risk, qty_by_notional))
                 if qty > 0:
                     position = {"qty": qty, "entry": entry, "stop": stop, "target": target}
-
-                    # Conservatively process the entry session's full daily range.
                     if float(row["low"]) <= stop:
                         close_position(stop * (1.0 - slip), "same_day_stop")
                     elif float(row["high"]) >= target:
@@ -141,8 +135,7 @@ def run_backtest(
         equity_curve.append(marked_equity)
 
     if position is not None:
-        final_close = float(data.iloc[-1]["close"])
-        close_position(final_close * (1.0 - slip), "end_of_test")
+        close_position(float(data.iloc[-1]["close"]) * (1.0 - slip), "end_of_test")
         equity_curve[-1] = cash
 
     wins = [float(t["pnl"]) for t in trades if float(t["pnl"]) > 0]
@@ -152,25 +145,21 @@ def run_backtest(
     profit_factor = gross_profit / gross_loss if gross_loss else (None if not gross_profit else "infinite")
 
     curve = pd.Series(equity_curve, dtype=float)
-    if not curve.empty:
-        drawdown = (curve / curve.cummax()) - 1.0
-        max_drawdown_pct = abs(float(drawdown.min())) * 100.0
-    else:
-        max_drawdown_pct = 0.0
+    max_drawdown_pct = abs(float((curve / curve.cummax() - 1.0).min())) * 100.0 if not curve.empty else 0.0
 
-    # Benchmark uses the same 20% starting notional allocation, held throughout.
-    benchmark_entry = float(data.iloc[0]["open"]) * (1.0 + slip)
+    # Compare against holding the same 20% initial notional over the exact test window.
+    benchmark_entry = float(data.iloc[warmup]["open"]) * (1.0 + slip)
     benchmark_qty = int((starting_cash * max_position_fraction) // benchmark_entry) if benchmark_entry > 0 else 0
     benchmark_exit = float(data.iloc[-1]["close"]) * (1.0 - slip)
     benchmark_equity = starting_cash + benchmark_qty * (benchmark_exit - benchmark_entry)
 
-    first_date = str(data.iloc[0]["timestamp"].date()) if "timestamp" in data.columns else "index 0"
+    first_date = str(data.iloc[warmup]["timestamp"].date()) if "timestamp" in data.columns else f"index {warmup}"
     last_date = str(data.iloc[-1]["timestamp"].date()) if "timestamp" in data.columns else f"index {len(data) - 1}"
 
     return {
         "status": "OK",
         "trade_count": len(trades),
-        "bar_count": len(data),
+        "bar_count": len(data) - warmup,
         "start_date": first_date,
         "end_date": last_date,
         "win_rate_pct": (len(wins) / len(trades) * 100.0) if trades else 0.0,
@@ -181,5 +170,5 @@ def run_backtest(
         "average_trade_pct": (sum(float(t["return_pct"]) for t in trades) / len(trades)) if trades else 0.0,
         "ending_equity": cash,
         "slippage_bps_per_side": slippage_bps,
-        "note": "Long-only; prior-close signal, next-open execution; stop is checked before target. Same 20% starting-notional buy-and-hold benchmark. IEX bars; no dividends, taxes, or commissions in fills.",
+        "note": "Long-only; prior-close signal, next-open execution; stop checked before target. Same 20% starting-notional buy-and-hold benchmark. Split/dividend adjusted IEX bars requested; no dividends, taxes, or commissions in fills.",
     }
