@@ -11,29 +11,79 @@ def analyze(symbol: str, frame: pd.DataFrame) -> dict[str, object]:
             "signal": "INSUFFICIENT_DATA",
             "notes": ["At least 60 daily bars are required for indicator warm-up."],
         }
+
     close = frame["close"].astype(float)
+    recent_move = float(close.pct_change().tail(60).abs().max())
+    if pd.notna(recent_move) and recent_move >= 0.50:
+        return {
+            "symbol": symbol,
+            "signal": "DATA_QUALITY_WARNING",
+            "notes": [
+                "A price discontinuity of at least 50% appeared in the latest 60 sessions. "
+                "Verify corporate actions and source bars before using technical signals."
+            ],
+        }
+
     rsi_now = float(rsi(close).iloc[-1])
     macd_line, macd_signal, macd_hist = macd(close)
-    ema20, ema50 = float(ema(close, 20).iloc[-1]), float(ema(close, 50).iloc[-1])
-    last, atr_now = float(close.iloc[-1]), float(atr(frame).iloc[-1])
+    ema20 = float(ema(close, 20).iloc[-1])
+    ema50 = float(ema(close, 50).iloc[-1])
+    last = float(close.iloc[-1])
+    atr_now = float(atr(frame).iloc[-1])
     last_high = float(frame["high"].iloc[-1])
-    bullish = last > ema20 > ema50 and macd_line.iloc[-1] > macd_signal.iloc[-1] and 45 <= rsi_now <= 70
-    bearish = last < ema20 < ema50 and macd_line.iloc[-1] < macd_signal.iloc[-1] and rsi_now < 55
+    histogram = float(macd_hist.iloc[-1])
+
+    bullish = (
+        last > ema20 > ema50
+        and macd_line.iloc[-1] > macd_signal.iloc[-1]
+        and 45 <= rsi_now <= 70
+    )
+    bearish = (
+        last < ema20 < ema50
+        and macd_line.iloc[-1] < macd_signal.iloc[-1]
+        and rsi_now < 55
+    )
     signal = "BULLISH_SETUP" if bullish else "BEARISH_SETUP" if bearish else "NO_CLEAR_SETUP"
+
+    if last > ema20 and last > ema50:
+        trend_reading = "ABOVE_BOTH"
+    elif last < ema20 and last < ema50:
+        trend_reading = "BELOW_BOTH"
+    elif last > ema20 and last < ema50:
+        trend_reading = "ABOVE_20_BELOW_50"
+    elif last < ema20 and last > ema50:
+        trend_reading = "BELOW_20_ABOVE_50"
+    else:
+        trend_reading = "AROUND_AVERAGES"
+
+    if rsi_now < 30:
+        rsi_reading = "VERY_WEAK"
+    elif rsi_now < 45:
+        rsi_reading = "WEAK"
+    elif rsi_now <= 55:
+        rsi_reading = "NEUTRAL"
+    elif rsi_now < 70:
+        rsi_reading = "STRONG"
+    else:
+        rsi_reading = "VERY_STRONG"
+
     trend_strength = max(0.0, (last / ema50 - 1.0) * 100.0)
-    momentum_strength = max(0.0, float(macd_hist.iloc[-1]) / atr_now) if atr_now > 0 else 0.0
+    momentum_strength = max(0.0, histogram / atr_now) if atr_now > 0 else 0.0
     setup_score = trend_strength + momentum_strength
+
     return {
         "symbol": symbol,
         "signal": signal,
         "price": last,
         "last_high": last_high,
+        "ema20": ema20,
+        "ema50": ema50,
+        "trend_reading": trend_reading,
         "rsi": rsi_now,
+        "rsi_reading": rsi_reading,
+        "macd_hist": histogram,
+        "macd_reading": "POSITIVE" if histogram >= 0 else "NEGATIVE",
         "atr": atr_now,
+        "atr_pct": (atr_now / last * 100.0) if last > 0 else 0.0,
         "setup_score": setup_score,
-        "notes": [
-            f"Close USD {last:.2f}; EMA20 USD {ema20:.2f}; EMA50 USD {ema50:.2f}.",
-            f"RSI(14) {rsi_now:.1f}; MACD histogram {float(macd_hist.iloc[-1]):.4f}.",
-            f"ATR(14) USD {atr_now:.2f}; volatility measure, not a guaranteed stop distance.",
-        ],
     }
