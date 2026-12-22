@@ -56,12 +56,13 @@ jobs:
             echo "Secrets are not fully configured; no report email will be sent."
           fi
       - name: Generate and send one consolidated report
-        # Only NYSE schedules and the single explicitly tagged test commit can send.
-        if: steps.credentials.outputs.ready == 'true' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.event.head_commit.message == '[send-test-email]'))
+        # Only NYSE schedules, an explicit test tag, or one explicit missed-report recovery tag can send.
+        if: steps.credentials.outputs.ready == 'true' && (github.event_name == 'schedule' || (github.event_name == 'push' && (github.event.head_commit.message == '[send-test-email]' || github.event.head_commit.message == '[send-missed-report]')))
         working-directory: trading-agent
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           TEST_EMAIL_MODE: ${{ github.event_name == 'push' && github.event.head_commit.message == '[send-test-email]' && 'true' || 'false' }}
+          RECOVERY_EMAIL_MODE: ${{ github.event_name == 'push' && github.event.head_commit.message == '[send-missed-report]' && 'true' || 'false' }}
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}

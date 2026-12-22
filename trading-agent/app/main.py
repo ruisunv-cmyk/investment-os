@@ -87,14 +87,17 @@ def main() -> None:
     test_email_mode = (
         event_name == "push" and os.getenv("TEST_EMAIL_MODE", "").lower() == "true"
     )
-    # Scheduled market runs are the normal path. A single explicitly tagged commit
-    # may generate one clearly labelled test email; ordinary pushes/manual runs cannot.
-    if event_name != "schedule" and not test_email_mode:
+    recovery_email_mode = (
+        event_name == "push" and os.getenv("RECOVERY_EMAIL_MODE", "").lower() == "true"
+    )
+    # Scheduled runs are the normal path. Only a specifically tagged recovery commit
+    # may send a missed scheduled edition; ordinary pushes/manual runs cannot.
+    if event_name != "schedule" and not test_email_mode and not recovery_email_mode:
         print("Non-scheduled run: tests or manual verification only; no email will be sent.")
         return
 
     report_mode = os.getenv("REPORT_MODE", "POST_MARKET").upper()
-    if not test_email_mode:
+    if not test_email_mode and not recovery_email_mode:
         allowed, reason = is_in_scheduled_report_window(report_mode)
         if not allowed:
             print(f"Report skipped: {reason}")
@@ -182,6 +185,8 @@ def main() -> None:
     label = "盘前" if report_mode == "PRE_MARKET" else "盘后"
     test_marker = "[TEST] " if test_email_mode else ""
     subject = f"{test_marker}【美股{label}】全球投资情报｜{market_now.strftime('%d %b %Y')}"
+    # A recovery send intentionally shares the scheduled idempotency key. If GitHub's
+    # delayed schedule arrives later, Resend will deduplicate it instead of sending twice.
     run_kind = "test" if test_email_mode else "scheduled"
     idempotency_key = f"investment-os:{report_date}:{report_mode.lower()}:{run_kind}"
 
@@ -194,7 +199,8 @@ def main() -> None:
         html_body=html_report,
         idempotency_key=idempotency_key,
     )
-    print(f"{test_marker}{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
+    recovery_marker = "[RECOVERY] " if recovery_email_mode else ""
+    print(f"{recovery_marker}{test_marker}{label} report submitted to Resend. Email ID: {response.get('id', 'unavailable')}")
     print(f"Idempotency key: {idempotency_key}")
 
 
