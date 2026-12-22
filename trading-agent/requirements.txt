@@ -3,3 +3,4 @@ pandas>=2.2.0,<3.0.0
 numpy>=2.0.0,<3.0.0
 python-dotenv>=1.0.1,<2.0.0
 resend>=2.0.0,<3.0.0
+pandas-market-calendars>=5.5.0,<6.0.0
